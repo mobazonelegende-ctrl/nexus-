@@ -5,7 +5,8 @@ import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { v2 as cloudinary } from "cloudinary";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { pool } from "./db.js";
 import { createAccessToken, requireAuth, type AuthenticatedRequest } from "./auth.js";
 
@@ -19,20 +20,33 @@ const reportReasonSchema = z.enum([
   "Spam ou publicité",
 ]);
 const mediaKindSchema = z.enum(["image", "video"]);
+const mediaContentTypeSchema = z.enum([
+  "image/jpeg", "image/png", "image/webp",
+  "video/mp4", "video/quicktime", "video/webm",
+]);
 
-const cloudinaryCloudName = process.env.CLOUDINARY_CLOUD_NAME;
-const cloudinaryApiKey = process.env.CLOUDINARY_API_KEY;
-const cloudinaryApiSecret = process.env.CLOUDINARY_API_SECRET;
-const cloudinaryConfigured = Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret);
-
-if (cloudinaryConfigured) {
-  cloudinary.config({
-    cloud_name: cloudinaryCloudName,
-    api_key: cloudinaryApiKey,
-    api_secret: cloudinaryApiSecret,
-    secure: true,
-  });
+function configuredHttpsUrl(value: string | undefined, name: string, allowPath = false) {
+  if (!value) return undefined;
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:" || (!allowPath && parsed.pathname !== "/") || parsed.search || parsed.hash) {
+    throw new Error(`${name} must be an HTTPS URL${allowPath ? "" : " without a path"}.`);
+  }
+  return parsed.toString().replace(/\/+$/, "");
 }
+
+const r2Endpoint = configuredHttpsUrl(process.env.R2_ENDPOINT, "R2_ENDPOINT");
+const r2PublicBaseUrl = configuredHttpsUrl(process.env.R2_PUBLIC_BASE_URL, "R2_PUBLIC_BASE_URL", true);
+const r2BucketName = process.env.R2_BUCKET_NAME;
+const r2AccessKeyId = process.env.R2_ACCESS_KEY_ID;
+const r2SecretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+const r2Client = r2Endpoint && r2AccessKeyId && r2SecretAccessKey
+  ? new S3Client({
+      region: "auto",
+      endpoint: r2Endpoint,
+      forcePathStyle: true,
+      credentials: { accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey },
+    })
+  : null;
 
 const asyncRoute = (
   handler: (request: AuthenticatedRequest, response: Response) => Promise<void>,
@@ -183,41 +197,48 @@ export function createApp() {
   }));
 
   app.post("/api/media/sign", requireAuth, asyncRoute(async (request, response) => {
-    if (!cloudinaryConfigured || !cloudinaryCloudName || !cloudinaryApiKey || !cloudinaryApiSecret) {
-      response.status(503).json({ error: "Le stockage de médias Cloudinary n’est pas encore configuré côté serveur." });
+    if (!r2Client || !r2BucketName || !r2PublicBaseUrl) {
+      response.status(503).json({ error: "Le stockage de médias R2 n’est pas encore configuré côté serveur." });
       return;
     }
-    const parsed = z.object({ kind: mediaKindSchema }).safeParse(request.body);
+    const parsed = z.object({
+      kind: mediaKindSchema,
+      contentType: mediaContentTypeSchema,
+    }).safeParse(request.body);
     if (!parsed.success) {
       response.status(400).json({ error: "Type de média invalide." });
       return;
     }
 
-    const timestamp = Math.floor(Date.now() / 1000);
-    const folder = `nexus/${request.user!.id}`;
-    const publicId = randomUUID();
-    const allowedFormats = parsed.data.kind === "image"
-      ? "jpg,jpeg,png,webp"
-      : "mp4,mov,webm";
-    const signatureParams = {
-      allowed_formats: allowedFormats,
-      folder,
-      public_id: publicId,
-      timestamp,
+    const isImage = parsed.data.contentType.startsWith("image/");
+    if ((parsed.data.kind === "image") !== isImage) {
+      response.status(400).json({ error: "Le type de fichier ne correspond pas au média demandé." });
+      return;
+    }
+
+    const extensions: Record<z.infer<typeof mediaContentTypeSchema>, string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "video/mp4": "mp4",
+      "video/quicktime": "mov",
+      "video/webm": "webm",
     };
-    const signature = cloudinary.utils.api_sign_request(signatureParams, cloudinaryApiSecret);
-    const resourceType = parsed.data.kind;
+    const key = `users/${request.user!.id}/${randomUUID()}.${extensions[parsed.data.contentType]}`;
+    const uploadUrl = await getSignedUrl(
+      r2Client,
+      new PutObjectCommand({
+        Bucket: r2BucketName,
+        Key: key,
+        ContentType: parsed.data.contentType,
+      }),
+      { expiresIn: 600 },
+    );
 
     response.json({
-      cloudName: cloudinaryCloudName,
-      apiKey: cloudinaryApiKey,
-      timestamp,
-      folder,
-      publicId,
-      allowedFormats,
-      signature,
-      resourceType,
-      uploadUrl: `https://api.cloudinary.com/v1_1/${cloudinaryCloudName}/${resourceType}/upload`,
+      uploadUrl,
+      mediaUrl: `${r2PublicBaseUrl}/${key}`,
+      contentType: parsed.data.contentType,
     });
   }));
 

@@ -3,15 +3,9 @@ import { File } from "expo-file-system";
 import { apiRequest } from "./api";
 
 type UploadSignature = {
-  cloudName: string;
-  apiKey: string;
-  timestamp: number;
-  folder: string;
-  publicId: string;
-  allowedFormats: string;
-  signature: string;
-  resourceType: "image" | "video";
   uploadUrl: string;
+  mediaUrl: string;
+  contentType: string;
 };
 
 export async function uploadMedia(uri: string, kind: "image" | "video", token: string): Promise<string> {
@@ -26,40 +20,39 @@ export async function uploadMedia(uri: string, kind: "image" | "video", token: s
   if (file.size > 50 * 1024 * 1024) {
     throw new Error("Le fichier doit faire moins de 50 Mo pour être téléversé.");
   }
+  const fileName = uri.split(/[/?#]/).filter(Boolean).pop() || "nexus-upload";
+  const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const extensionTypes: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+    mp4: "video/mp4",
+    mov: "video/quicktime",
+    webm: "video/webm",
+  };
+  const supportedTypes = kind === "image"
+    ? new Set(["image/jpeg", "image/png", "image/webp"])
+    : new Set(["video/mp4", "video/quicktime", "video/webm"]);
+  const contentType = supportedTypes.has(file.type) ? file.type : extensionTypes[extension];
+  if (!contentType || !supportedTypes.has(contentType)) {
+    throw new Error(`Format de ${kind === "image" ? "photo" : "vidéo"} non pris en charge.`);
+  }
   const signed = await apiRequest<UploadSignature>("/api/media/sign", token, {
     method: "POST",
-    body: JSON.stringify({ kind }),
+    body: JSON.stringify({ kind, contentType }),
   });
-  const fileName = uri.split(/[/?#]/).filter(Boolean).pop() || "nexus-upload";
-  const form = new FormData();
-  form.append("file", file, fileName);
-  form.append("api_key", signed.apiKey);
-  form.append("timestamp", String(signed.timestamp));
-  form.append("folder", signed.folder);
-  form.append("public_id", signed.publicId);
-  form.append("allowed_formats", signed.allowedFormats);
-  form.append("signature", signed.signature);
-
-  const response = await fetch(signed.uploadUrl, { method: "POST", body: form });
-  const result: unknown = await response.json().catch(() => null);
+  const response = await fetch(signed.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": signed.contentType },
+    body: file,
+  });
   if (!response.ok) {
-    const message = result && typeof result === "object"
-      && "error" in result && result.error && typeof result.error === "object"
-      && "message" in result.error && typeof result.error.message === "string"
-      ? result.error.message
-      : `Échec du téléversement média (${response.status}).`;
-    throw new Error(message);
+    throw new Error(`Échec du téléversement vers R2 (${response.status}).`);
   }
-  if (!result || typeof result !== "object" || !("secure_url" in result) || typeof result.secure_url !== "string") {
-    throw new Error("Cloudinary a renvoyé une réponse de média invalide.");
-  }
-  const uploadedUrl = new URL(result.secure_url);
-  if (
-    uploadedUrl.protocol !== "https:"
-    || uploadedUrl.hostname !== "res.cloudinary.com"
-    || !uploadedUrl.pathname.startsWith(`/${signed.cloudName}/`)
-  ) {
-    throw new Error("Cloudinary a renvoyé une URL de média non sécurisée ou inattendue.");
+  const uploadedUrl = new URL(signed.mediaUrl);
+  if (uploadedUrl.protocol !== "https:") {
+    throw new Error("R2 a renvoyé une URL de média non sécurisée.");
   }
   return uploadedUrl.toString();
 }

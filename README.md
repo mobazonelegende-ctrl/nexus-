@@ -41,16 +41,22 @@ Les modifications sans compte restent conservées localement. Les défis et
 statistiques de jeu restent des démonstrations, faute de source de données de jeu
 connectée.
 
-## Téléversement Cloudinary
+## Téléversement Cloudflare R2
 
-Créez un compte Cloudinary, puis renseignez `CLOUDINARY_CLOUD_NAME`,
-`CLOUDINARY_API_KEY` et `CLOUDINARY_API_SECRET` dans le fichier `.env` du serveur.
-Ne placez jamais ces valeurs dans les variables Expo ni dans le code client.
-Redémarrez l’API après configuration. Les signatures sont générées pour le
-compte authentifié et limitent les images/vidéos à son dossier
-`nexus/<user-id>`. L’application envoie les fichiers directement à Cloudinary;
-Neon conserve ensuite leur URL sécurisée. La limite actuelle dans le sélecteur
-est de 50 Mo par fichier.
+Créez une clé API S3 pour le bucket `nexus`, puis renseignez
+`R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` et `R2_SECRET_ACCESS_KEY`
+dans le fichier `.env` du serveur. L’endpoint S3 fourni par Cloudflare inclut
+le bucket (`...r2.cloudflarestorage.com/nexus`) : utilisez uniquement la partie
+avant `/nexus` comme `R2_ENDPOINT` et configurez le nom du bucket séparément.
+Ne placez jamais les clés dans les variables Expo ni dans le code client.
+
+Configurez l’accès public en lecture au bucket et renseignez son domaine public
+(domaine personnalisé ou URL publique `r2.dev`) dans `R2_PUBLIC_BASE_URL`.
+Pour le Web, ajoutez également une règle CORS au bucket autorisant l’origine de
+l’application, la méthode `PUT` et l’en-tête `Content-Type`. Les demandes
+d’envoi sont signées côté API pour le compte connecté; les fichiers sont
+envoyés directement dans `users/<user-id>/` et Neon conserve leur URL publique.
+La limite actuelle dans le sélecteur est de 50 Mo par fichier.
 
 ## Première version
 

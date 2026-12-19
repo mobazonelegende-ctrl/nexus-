@@ -1,144 +1,208 @@
 import { useState } from "react";
-import { Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Image, Modal, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
-  ActionButton,
   Avatar,
-  Badge,
   FilterChips,
   Page,
-  PageHeading,
-  SectionHeading,
 } from "../../components/NexusUI";
 import { RANKS, ROLES, useNexus, type Rank, type Role } from "../../context/NexusContext";
 import { theme } from "../../constants/theme";
+import { useRouter } from "expo-router";
 
 const profileAvatar = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=240&q=80";
 
+const profileTabs = [
+  { id: "posts", label: "Publications", icon: "grid-outline" },
+  { id: "videos", label: "Vidéos", icon: "play-circle-outline" },
+  { id: "favorites", label: "Favoris", icon: "bookmark-outline" },
+  { id: "reposts", label: "Reposts", icon: "repeat-outline" },
+  { id: "tagged", label: "Identifications", icon: "person-outline" },
+] as const;
+
+type ProfileTab = (typeof profileTabs)[number]["id"];
+
 export default function ProfileScreen() {
-  const { posts, players, followedPlayers, savedPosts, blockedPlayers, toggleSave, unblockPlayer, account, logout } = useNexus();
+  const { posts, followedPlayers, savedPosts, toggleSave, account, logout } = useNexus();
+  const { width } = useWindowDimensions();
+  const router = useRouter();
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
-  const myPosts = posts.filter((post) =>
-    post.author.username === (account?.username ?? "alex.morgan") || post.repostedBy === account?.username,
-  );
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
+  const username = account?.username ?? "alex.morgan";
+  const myPosts = posts.filter((post) => post.author.username === username);
+  const reposts = posts.filter((post) => post.repostedBy === username || (!account && post.repostedBy === "Vous"));
   const favoritePosts = posts.filter((post) => savedPosts.has(post.repostOfPostId ?? post.id));
-  const myBlockedPlayers = players.filter((player) => blockedPlayers.has(player.id));
   const recommendations = myPosts.reduce((total, post) => total + post.recommendations, 0);
+  const visiblePosts = activeTab === "posts"
+    ? myPosts
+    : activeTab === "videos"
+      ? myPosts.filter((post) => post.mediaKind === "video")
+      : activeTab === "favorites"
+        ? favoritePosts
+        : activeTab === "reposts"
+          ? reposts
+          : [];
+  const avatarSize = width >= 600 ? 150 : 88;
 
   return (
     <Page reserveRightRail>
-      <PageHeading
-        eyebrow="VOTRE ESPACE DE JEU"
-        title="Profil."
-        subtitle="Suivez votre activité et retrouvez vos publications communautaires."
-      />
-
-      <View style={styles.profileCard}>
-        <View style={styles.identity}>
-          <Avatar uri={profileAvatar} size={66} />
-          <View style={styles.identityDetails}>
-            <Text style={styles.name}>{account?.username ?? "Alex Morgan"}</Text>
-            <Text style={styles.handle}>@{account?.username ?? "alex.morgan"}</Text>
-            <View style={styles.badges}>
-              <Badge>Mythique</Badge>
-              <Badge>Jungle</Badge>
+      <View style={styles.profile}>
+        <View style={styles.profileHeader}>
+          <View style={[styles.avatarColumn, { width: avatarSize }]}>
+            <View style={styles.noteBubble}><Text style={styles.noteText}>Note…</Text></View>
+            <Avatar uri={profileAvatar} size={avatarSize} />
+          </View>
+          <View style={styles.profileDetails}>
+            <View style={styles.handleRow}>
+              <Text numberOfLines={1} style={styles.handle}>@{username}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Paramètres du compte"
+                onPress={() => {
+                  if (account) {
+                    Alert.alert("Compte NEXUS", "Votre profil est synchronisé.", [
+                      { text: "Fermer", style: "cancel" },
+                      { text: "Se déconnecter", style: "destructive", onPress: () => { void logout(); } },
+                    ]);
+                  } else {
+                    setAccountSheetOpen(true);
+                  }
+                }}
+                hitSlop={10}
+              >
+                <Ionicons name="settings-outline" size={22} color={theme.text} />
+              </Pressable>
             </View>
+            <Text style={styles.name}>{account?.username ?? "Alex Morgan"}</Text>
+            <View style={styles.stats}>
+              <Stat value={String(myPosts.length)} label="publications" />
+              <Stat value={String(followedPlayers.size)} label="joueurs suivis" />
+              <Stat value={String(recommendations)} label="utiles reçus" />
+            </View>
+            <Text style={styles.bio}>
+              Stratégie, jeu d’équipe et progression. À la recherche de coéquipiers motivés.
+            </Text>
+            <Text style={styles.profileMeta}>Mythique · Jungle</Text>
+            <Text style={styles.profileMeta}>Disponible pour jouer · NEXUS</Text>
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => router.push("/community")}
+              style={styles.profileLink}
+            >
+              <Ionicons name="link-outline" size={14} color={theme.text} />
+              <Text numberOfLines={1} style={styles.profileLinkText}>Trouver des joueurs sur NEXUS</Text>
+            </Pressable>
           </View>
         </View>
-        <Text style={styles.bio}>
-          Stratégie, jeu d’équipe et progression. À la recherche de coéquipiers motivés.
-        </Text>
-        <Text style={styles.demoLabel}>{account ? "COMPTE NEXUS · SYNCHRONISÉ" : "PROFIL LOCAL · MODE DÉMONSTRATION"}</Text>
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => account ? logout() : setAccountSheetOpen(true)}
-        style={styles.accountButton}
-      >
-        <Text style={styles.accountButtonText}>{account ? "Se déconnecter" : "Créer un compte / Se connecter"}</Text>
-      </Pressable>
 
-      <View style={styles.stats}>
-        <Stat value={String(myPosts.length)} label="Publications" />
-        <Stat value={String(followedPlayers.size)} label="Joueurs suivis" />
-        <Stat value={String(recommendations)} label="Utiles reçus" />
-      </View>
+        <View style={styles.profileActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => account
+              ? Alert.alert("Modifier le profil", "La modification du profil sera bientôt disponible.")
+              : setAccountSheetOpen(true)}
+            style={styles.profileAction}
+          >
+            <Text style={styles.profileActionText}>Modifier le profil</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setArchiveOpen(true)}
+            style={styles.profileAction}
+          >
+            <Text style={styles.profileActionText}>Voir l’archive</Text>
+          </Pressable>
+        </View>
 
-      <View style={styles.section}>
-        <SectionHeading eyebrow="VOTRE ACTIVITÉ" title="Publications" />
-        {myPosts.length ? (
-          myPosts.map((post) => (
-            <View key={post.id} style={styles.postCard}>
-              <View style={styles.postHeader}>
-                <Text style={styles.postKind}>{post.kind.toLocaleUpperCase("fr")}</Text>
-                <Text style={styles.postMeta}>{post.createdAt} · {post.rank} · {post.role}</Text>
-              </View>
-              {post.mediaUri ? (
-                post.mediaKind === "image" ? (
-                  <Image source={{ uri: post.mediaUri }} style={styles.postImage} resizeMode="cover" />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ajouter une story à la une"
+          onPress={() => router.push("/")}
+          style={styles.highlight}
+        >
+          <View style={styles.highlightCircle}>
+            <Ionicons name="add" size={34} color={theme.muted} />
+          </View>
+          <Text style={styles.highlightLabel}>Nouveau</Text>
+        </Pressable>
+
+        <View style={styles.profileTabs}>
+          {profileTabs.map((tab) => (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityLabel={tab.label}
+              accessibilityState={{ selected: activeTab === tab.id }}
+              onPress={() => setActiveTab(tab.id)}
+              style={[styles.profileTab, activeTab === tab.id && styles.profileTabActive]}
+            >
+              <Ionicons
+                name={tab.icon}
+                size={21}
+                color={activeTab === tab.id ? theme.text : theme.muted}
+              />
+            </Pressable>
+          ))}
+        </View>
+        {visiblePosts.length ? (
+          <View style={styles.postGrid}>
+            {visiblePosts.map((post) => (
+              <Pressable
+                key={post.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Ouvrir la publication de ${post.author.username}`}
+                onPress={() => router.push({ pathname: "/post/[id]", params: { id: post.repostOfPostId ?? post.id } })}
+                style={styles.gridTile}
+              >
+                {post.mediaUri ? (
+                  <Image source={{ uri: post.mediaUri }} style={styles.gridImage} resizeMode="cover" />
                 ) : (
-                  <View style={styles.videoPlaceholder}>
-                    <Text style={styles.videoText}>Vidéo publiée · visible dans le fil</Text>
+                  <View style={styles.gridPlaceholder}>
+                    <Text numberOfLines={3} style={styles.gridPlaceholderText}>{post.hero ?? post.caption}</Text>
                   </View>
-                )
-              ) : null}
-              {post.hero ? <Text style={styles.postTitle}>{post.hero}</Text> : null}
-              {post.buildItems ? <Text style={styles.postMeta}>{post.buildItems}</Text> : null}
-              <Text style={styles.caption}>{post.caption}</Text>
-              <Text style={styles.postMeta}>△ {post.recommendations} recommandations</Text>
-            </View>
-          ))
+                )}
+                {post.mediaKind === "video" ? (
+                  <Ionicons name="play" size={18} color={theme.white} style={styles.tileIcon} />
+                ) : null}
+                {activeTab === "favorites" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retirer des favoris"
+                    onPress={() => toggleSave(post.repostOfPostId ?? post.id)}
+                    style={styles.removeFavorite}
+                  >
+                    <Ionicons name="bookmark" size={15} color={theme.white} />
+                  </Pressable>
+                ) : null}
+              </Pressable>
+            ))}
+          </View>
         ) : (
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>Votre fil commence ici.</Text>
-            <Text style={styles.emptyText}>Partagez un moment ou un build pour le retrouver sur votre profil.</Text>
+          <View style={styles.emptyGrid}>
+            <Ionicons name={activeTab === "favorites" ? "bookmark-outline" : "images-outline"} size={30} color={theme.muted} />
+            <Text style={styles.emptyTitle}>{activeTab === "posts" ? "Votre fil commence ici." : "Aucun contenu pour le moment."}</Text>
+            <Text style={styles.emptyText}>
+              {activeTab === "posts"
+                ? "Partagez un moment ou un build pour le retrouver sur votre profil."
+                : "Les contenus de cet onglet apparaîtront ici."}
+            </Text>
           </View>
         )}
       </View>
 
-      <View style={styles.section}>
-        <SectionHeading eyebrow="VOTRE COLLECTION" title="Favoris" />
-        {favoritePosts.length ? favoritePosts.map((post) => (
-          <View key={post.id} style={styles.favoriteRow}>
-            {post.mediaUri && post.mediaKind === "image" ? (
-              <Image source={{ uri: post.mediaUri }} style={styles.favoriteImage} resizeMode="cover" />
-            ) : (
-              <View style={styles.favoritePlaceholder}><Text style={styles.favoritePlaceholderText}>N</Text></View>
-            )}
-            <View style={styles.favoriteDetails}>
-              <Text style={styles.blockedName}>{post.author.username} · {post.kind}</Text>
-              <Text numberOfLines={2} style={styles.postMeta}>{post.caption}</Text>
-            </View>
-            <ActionButton label="Retirer" compact secondary onPress={() => toggleSave(post.id)} />
-          </View>
-        )) : (
-          <Text style={styles.emptyText}>Enregistrez une publication pour la retrouver ici.</Text>
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <SectionHeading eyebrow="CONTRÔLE DE VOTRE ESPACE" title="Comptes bloqués" />
-        {myBlockedPlayers.length ? myBlockedPlayers.map((player) => (
-          <View key={player.id} style={styles.blockedRow}>
-            <View style={styles.blockedIdentity}>
-              <Avatar uri={player.avatar} size={36} />
-              <View>
-                <Text style={styles.blockedName}>{player.username}</Text>
-                <Text style={styles.postMeta}>{player.rank} · {player.role}</Text>
-              </View>
-            </View>
-            <ActionButton label="Débloquer" compact secondary onPress={() => unblockPlayer(player.id)} />
-          </View>
-        )) : (
-          <Text style={styles.emptyText}>Aucun compte bloqué. Vous pouvez gérer le blocage depuis les options d’un profil.</Text>
-        )}
-      </View>
-
-      <View style={styles.disclaimer}>
-        <Text style={styles.disclaimerText}>
-          NEXUS est un projet communautaire indépendant, sans affiliation ni approbation de Moonton ou de Mobile Legends: Bang Bang.
-        </Text>
-      </View>
       <AccountSheet visible={accountSheetOpen} onClose={() => setAccountSheetOpen(false)} />
+      <Modal visible={archiveOpen} transparent animationType="fade" onRequestClose={() => setArchiveOpen(false)}>
+        <View style={styles.accountOverlay}>
+          <View style={styles.archiveCard}>
+            <Text style={styles.accountTitle}>Votre archive</Text>
+            <Text style={styles.emptyText}>Les publications archivées apparaîtront ici.</Text>
+            <Pressable accessibilityRole="button" onPress={() => setArchiveOpen(false)} style={styles.submitButton}>
+              <Text style={styles.submitButtonText}>Fermer</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </Page>
   );
 }
@@ -236,18 +300,39 @@ function Stat({ value, label }: { value: string; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  profileCard: { gap: 14, borderWidth: 1, borderColor: theme.border, borderRadius: 11, backgroundColor: theme.surface, padding: 16 },
-  identity: { flexDirection: "row", alignItems: "center", gap: 14 },
-  identityDetails: { flex: 1, gap: 5 },
-  name: { color: theme.text, fontSize: 15, fontWeight: "700" },
-  handle: { color: theme.muted, fontSize: 10 },
-  badges: { flexDirection: "row", gap: 7, marginTop: 2 },
-  bio: { color: "#c5c8c8", fontSize: 10, lineHeight: 16 },
-  demoLabel: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1 },
-  accountButton: { minHeight: 40, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border, borderRadius: 8 },
-  accountButtonText: { color: theme.text, fontSize: 10, fontWeight: "600" },
+  profile: { gap: 22 },
+  profileHeader: { flexDirection: "row", alignItems: "flex-start", gap: 20 },
+  avatarColumn: { alignItems: "center", paddingTop: 34 },
+  noteBubble: { position: "absolute", top: 0, zIndex: 1, minWidth: 62, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 14, backgroundColor: theme.surfaceRaised },
+  noteText: { color: theme.muted, fontSize: 10 },
+  profileDetails: { flex: 1, minWidth: 0, gap: 8 },
+  handleRow: { minHeight: 30, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  name: { color: theme.text, fontSize: 15, fontWeight: "500" },
+  handle: { flexShrink: 1, color: theme.text, fontSize: 17, fontWeight: "700" },
+  bio: { color: theme.text, fontSize: 12, lineHeight: 17 },
+  profileMeta: { color: theme.muted, fontSize: 11, lineHeight: 15 },
+  profileLink: { flexDirection: "row", alignItems: "center", gap: 5 },
+  profileLinkText: { flexShrink: 1, color: theme.text, fontSize: 11, fontWeight: "600" },
+  profileActions: { flexDirection: "row", gap: 8 },
+  profileAction: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: theme.surfaceRaised },
+  profileActionText: { color: theme.text, fontSize: 11, fontWeight: "700" },
+  highlight: { alignItems: "center", alignSelf: "flex-start", gap: 7, marginTop: 4, marginBottom: 8 },
+  highlightCircle: { width: 68, height: 68, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: theme.border, borderRadius: 34, backgroundColor: theme.surface },
+  highlightLabel: { color: theme.text, fontSize: 10, fontWeight: "600" },
+  profileTabs: { flexDirection: "row", justifyContent: "space-around", borderBottomWidth: 1, borderBottomColor: theme.border },
+  profileTab: { flex: 1, height: 46, alignItems: "center", justifyContent: "center" },
+  profileTabActive: { borderBottomWidth: 2, borderBottomColor: theme.text },
+  postGrid: { flexDirection: "row", flexWrap: "wrap", gap: 2 },
+  gridTile: { position: "relative", width: "32.9%", aspectRatio: 1, backgroundColor: theme.surfaceRaised },
+  gridImage: { width: "100%", height: "100%" },
+  gridPlaceholder: { flex: 1, alignItems: "center", justifyContent: "center", padding: 10 },
+  gridPlaceholderText: { color: theme.text, fontSize: 10, textAlign: "center" },
+  tileIcon: { position: "absolute", top: 7, right: 7 },
+  removeFavorite: { position: "absolute", top: 6, right: 6, padding: 4, borderRadius: 12, backgroundColor: "#0008" },
+  emptyGrid: { minHeight: 190, alignItems: "center", justifyContent: "center", gap: 10, padding: 20 },
   accountOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "#000b" },
   accountSheet: { gap: 12, borderWidth: 1, borderColor: theme.border, borderTopLeftRadius: 16, borderTopRightRadius: 16, backgroundColor: "#151a1d", padding: 18, paddingBottom: 28 },
+  archiveCard: { gap: 14, margin: 20, borderRadius: 14, backgroundColor: "#151a1d", padding: 20 },
   accountHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   accountTitle: { color: theme.text, fontSize: 16, fontWeight: "700" },
   closeText: { color: theme.text, fontSize: 25, paddingHorizontal: 5 },
@@ -263,31 +348,10 @@ const styles = StyleSheet.create({
   submitButton: { minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: theme.text },
   busyButton: { opacity: 0.6 },
   submitButtonText: { color: theme.background, fontSize: 10, fontWeight: "700" },
-  stats: { flexDirection: "row", borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface },
-  stat: { flex: 1, minHeight: 67, alignItems: "center", justifyContent: "center", gap: 5 },
-  statValue: { color: theme.text, fontSize: 14, fontWeight: "700" },
-  statLabel: { color: theme.muted, fontSize: 8, textAlign: "center" },
-  section: { gap: 12 },
-  postCard: { gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface, padding: 12 },
-  postHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
-  postKind: { color: theme.text, fontSize: 8, fontWeight: "700", letterSpacing: 1 },
-  postMeta: { color: theme.muted, fontSize: 8, lineHeight: 13 },
-  postImage: { width: "100%", aspectRatio: 1.15, borderRadius: 7, backgroundColor: theme.surfaceRaised },
-  videoPlaceholder: { minHeight: 120, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: theme.surfaceRaised },
-  videoText: { color: theme.muted, fontSize: 9 },
-  postTitle: { color: theme.text, fontSize: 11, fontWeight: "700" },
-  caption: { color: "#d7d9d9", fontSize: 10, lineHeight: 15 },
-  favoriteRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: theme.border, paddingVertical: 8 },
-  favoriteImage: { width: 52, height: 52, borderRadius: 6, backgroundColor: theme.surfaceRaised },
-  favoritePlaceholder: { width: 52, height: 52, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: theme.surfaceRaised },
-  favoritePlaceholderText: { color: theme.text, fontSize: 22, fontWeight: "800" },
-  favoriteDetails: { flex: 1, gap: 4 },
-  empty: { gap: 7, borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface, padding: 15 },
+  stats: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginVertical: 3 },
+  stat: { flexDirection: "row", alignItems: "center", gap: 3 },
+  statValue: { color: theme.text, fontSize: 11, fontWeight: "700" },
+  statLabel: { color: theme.text, fontSize: 10 },
   emptyTitle: { color: theme.text, fontSize: 11, fontWeight: "700" },
   emptyText: { color: theme.muted, fontSize: 9, lineHeight: 14 },
-  blockedRow: { minHeight: 56, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderBottomWidth: 1, borderBottomColor: theme.border },
-  blockedIdentity: { flexDirection: "row", alignItems: "center", gap: 9 },
-  blockedName: { color: theme.text, fontSize: 10, fontWeight: "700" },
-  disclaimer: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 11 },
-  disclaimerText: { color: theme.muted, fontSize: 8, lineHeight: 13 },
 });
