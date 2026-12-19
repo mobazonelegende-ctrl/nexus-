@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "NEXUS",
+    "slug": "nexus-community",
+    "version": "1.0.0",
+    "scheme": "nexus",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.nexus.community"
+    },
+    "android": {
+      "package": "com.nexus.community",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0F12",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "NEXUS accède à vos photos pour partager vos moments et builds.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-video",
+      "expo-secure-store",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

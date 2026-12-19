@@ -1,0 +1,762 @@
+import { useEffect, useState } from "react";
+import {
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import type { ComponentProps, ReactNode } from "react";
+import { VideoView, useVideoPlayer } from "expo-video";
+import type { Player, Post, PostComment, Story } from "../context/NexusContext";
+import { theme } from "../constants/theme";
+import {
+  FEED_MAX_WIDTH,
+  getFeedRightRailGap,
+  RIGHT_RAIL_BREAKPOINT,
+  RIGHT_RAIL_EDGE_GAP,
+  RIGHT_RAIL_WIDTH,
+} from "../constants/layout";
+
+export function Page({
+  children,
+  reserveRightRail = false,
+}: {
+  children: ReactNode;
+  reserveRightRail?: boolean;
+}) {
+  const { width } = useWindowDimensions();
+  const spacing = Math.min(28, Math.max(14, width * 0.045));
+  const railVisible = reserveRightRail && width >= RIGHT_RAIL_BREAKPOINT;
+  const rightRailInset = RIGHT_RAIL_WIDTH + RIGHT_RAIL_EDGE_GAP + getFeedRightRailGap(width);
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.pageContent,
+        railVisible && { paddingRight: rightRailInset },
+      ]}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View
+        style={[
+          styles.page,
+          {
+            padding: spacing,
+            paddingLeft: width >= 760 ? 0 : spacing,
+            paddingRight: railVisible ? 0 : spacing,
+            alignSelf: width >= 760 ? "flex-start" : "center",
+          },
+        ]}
+      >
+        {children}
+      </View>
+    </ScrollView>
+  );
+}
+
+export function PageHeading({
+  eyebrow,
+  title,
+  subtitle,
+}: {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <View style={styles.pageHeading}>
+      <Text style={styles.eyebrow}>{eyebrow}</Text>
+      <Text style={styles.pageTitle}>{title}</Text>
+      <Text style={styles.pageSubtitle}>{subtitle}</Text>
+    </View>
+  );
+}
+
+export function SectionHeading({
+  eyebrow,
+  title,
+  action,
+}: {
+  eyebrow?: string;
+  title: string;
+  action?: ReactNode;
+}) {
+  return (
+    <View style={styles.sectionHeading}>
+      <View>
+        {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+        <Text style={styles.sectionTitle}>{title}</Text>
+      </View>
+      {action}
+    </View>
+  );
+}
+
+export function Avatar({
+  uri,
+  size = 42,
+}: {
+  uri: string;
+  size?: number;
+}) {
+  return (
+    <Image
+      source={{ uri }}
+      style={[styles.avatar, { width: size, height: size, borderRadius: size / 2 }]}
+      accessibilityIgnoresInvertColors
+    />
+  );
+}
+
+export function Badge({ children }: { children: ReactNode }) {
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText}>{children}</Text>
+    </View>
+  );
+}
+
+export function ActionButton({
+  label,
+  onPress,
+  secondary = false,
+  compact = false,
+}: {
+  label: string;
+  onPress: () => void;
+  secondary?: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.actionButton,
+        secondary && styles.secondaryButton,
+        compact && styles.compactButton,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={[styles.actionText, secondary && styles.secondaryText]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function SearchInput({
+  value,
+  onChangeText,
+  placeholder,
+}: {
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <View style={styles.search}>
+      <Ionicons name="search-outline" size={18} color={theme.muted} />
+      <TextInput
+        accessibilityLabel={placeholder}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={theme.muted}
+        style={styles.searchInput}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+    </View>
+  );
+}
+
+export function Notice({ children }: { children: ReactNode }) {
+  return (
+    <View style={styles.notice}>
+      <Text style={styles.noticeText}>{children}</Text>
+    </View>
+  );
+}
+
+function VideoMedia({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri);
+  return (
+    <VideoView
+      player={player}
+      style={styles.postMedia}
+      contentFit="cover"
+      nativeControls
+      playsInline
+      allowsVideoFrameAnalysis={false}
+    />
+  );
+}
+
+function ImageMedia({ uri }: { uri: string }) {
+  const { width } = useWindowDimensions();
+  const aspectRatio = width < 600 ? 0.95 : 1;
+  return (
+    <Image
+      source={{ uri }}
+      style={[styles.postMedia, { aspectRatio }]}
+      resizeMode="cover"
+    />
+  );
+}
+
+export function PostCard({
+  post,
+  liked,
+  saved,
+  reposted,
+  followed,
+  isOwnPost,
+  comments,
+  onLike,
+  onFollow,
+  onComment,
+  onRepost,
+  onShare,
+  onSave,
+  onReport,
+  onAboutAccount,
+  onAboutPost,
+  onOpen,
+  onCopyLink,
+}: {
+  post: Post;
+  liked: boolean;
+  saved: boolean;
+  reposted: boolean;
+  followed: boolean;
+  isOwnPost: boolean;
+  comments: PostComment[];
+  onLike: () => void;
+  onFollow: () => void;
+  onComment: (text: string) => void;
+  onRepost: () => void;
+  onShare: () => void;
+  onSave: () => void;
+  onReport: () => void;
+  onAboutAccount: () => void;
+  onAboutPost: () => void;
+  onOpen: () => void;
+  onCopyLink: () => void;
+}) {
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [commentsVisible, setCommentsVisible] = useState(false);
+
+  function runMenuAction(action: () => void) {
+    setMenuVisible(false);
+    action();
+  }
+
+  return (
+    <View style={styles.postCard}>
+      <View style={styles.postHeader}>
+        <Avatar uri={post.author.avatar} size={42} />
+        <View style={styles.postAuthor}>
+          {post.repostedBy ? (
+            <Text style={styles.repostLabel}>
+              ↻ {post.repostedBy === "Vous" ? "Vous avez republié" : `@${post.repostedBy} a republié`}
+            </Text>
+          ) : post.repostOfPostId ? (
+            <Text style={styles.repostLabel}>↻ Vous avez republié</Text>
+          ) : null}
+          <View style={styles.postIdentity}>
+            <Text style={styles.authorName}>{post.author.username}</Text>
+            <View style={styles.nexusMark}><Text style={styles.nexusMarkText}>N</Text></View>
+            <Text style={styles.mutedSmall}>· {post.createdAt}</Text>
+          </View>
+          <Text style={styles.mutedSmall}>
+            {post.rank} · {post.role}
+          </Text>
+        </View>
+        {!isOwnPost ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={followed ? `Ne plus suivre ${post.author.username}` : `Suivre ${post.author.username}`}
+            accessibilityState={{ selected: followed }}
+            onPress={onFollow}
+            style={[styles.followButton, followed && styles.followingButton]}
+          >
+            <Text style={[styles.followText, followed && styles.followingText]}>
+              {followed ? "Suivi" : "Suivre"}
+            </Text>
+          </Pressable>
+        ) : null}
+        <View style={styles.menuAnchor}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Options de la publication de ${post.author.username}`}
+            onPress={() => setMenuVisible((visible) => !visible)}
+            style={styles.menuBubble}
+            hitSlop={8}
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
+          </Pressable>
+          {menuVisible ? (
+            <View style={styles.postMenu}>
+              <MenuItem label="Signaler" onPress={() => runMenuAction(onReport)} />
+              <MenuItem label="À propos de ce compte" onPress={() => runMenuAction(onAboutAccount)} />
+              <MenuItem label="À propos de cette publication" onPress={() => runMenuAction(onAboutPost)} />
+              <MenuItem label="Accéder à la publication" onPress={() => runMenuAction(onOpen)} />
+              <MenuItem label="Partager sur…" onPress={() => runMenuAction(onShare)} />
+              <MenuItem label="Copier le lien" onPress={() => runMenuAction(onCopyLink)} />
+            </View>
+          ) : null}
+        </View>
+      </View>
+
+      {post.mediaUri && post.mediaKind === "video" ? (
+        <VideoMedia uri={post.mediaUri} />
+      ) : post.mediaUri ? (
+        <ImageMedia uri={post.mediaUri} />
+      ) : (
+        <View style={styles.textMedia}>
+          <Text style={styles.textMediaMark}>N</Text>
+          <Text style={styles.textMediaLabel}>STRATÉGIE DE JOUEUR</Text>
+        </View>
+      )}
+
+      {post.kind === "Build" ? (
+        <View style={styles.buildPanel}>
+          <Text style={styles.buildTitle}>{post.hero || "Guide de jeu"}</Text>
+          <Text style={styles.buildDescription}>
+            {post.buildItems || "Stratégie partagée par le joueur"}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.postActions}>
+        <View style={styles.socialActions}>
+          <SocialAction label="J’aime" icon={liked ? "heart" : "heart-outline"} count={post.likes} active={liked} onPress={onLike} />
+          <SocialAction label="Commenter" icon="chatbubble-outline" count={comments.length} onPress={() => setCommentsVisible(true)} />
+          <SocialAction label="Reposter" icon="repeat-outline" count={post.reposts} active={reposted} onPress={onRepost} />
+          <SocialAction label="Partager" icon="paper-plane-outline" onPress={onShare} />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={saved ? "Retirer des favoris" : "Enregistrer dans les favoris"}
+          accessibilityState={{ selected: saved }}
+          onPress={onSave}
+          hitSlop={8}
+          style={styles.saveButton}
+        >
+          <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={20} color={saved ? "#b99aff" : theme.text} />
+        </Pressable>
+      </View>
+      {post.kind !== "Build" ? (
+        <Text style={styles.postKind}>{post.kind.toLocaleUpperCase("fr")}</Text>
+      ) : null}
+      <Text style={styles.caption}>
+        <Text style={styles.authorName}>{post.author.username} </Text>
+        {post.caption}
+      </Text>
+      {post.hero ? <Text style={styles.postTags}>#{post.role.replace(" ", "")} #teamplay</Text> : null}
+      <CommentsSheet
+        visible={commentsVisible}
+        comments={comments}
+        onClose={() => setCommentsVisible(false)}
+        onSubmit={onComment}
+      />
+    </View>
+  );
+}
+
+function MenuItem({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.menuItem}>
+      <Text style={styles.menuItemText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function SocialAction({
+  label,
+  icon,
+  count,
+  active = false,
+  onPress,
+}: {
+  label: string;
+  icon: ComponentProps<typeof Ionicons>["name"];
+  count?: number;
+  active?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.socialAction}>
+      <Ionicons name={icon} size={20} color={active ? "#f16d80" : theme.text} />
+      {count !== undefined ? <Text style={styles.socialCount}>{count}</Text> : null}
+    </Pressable>
+  );
+}
+
+function CommentsSheet({
+  visible,
+  comments,
+  onClose,
+  onSubmit,
+}: {
+  visible: boolean;
+  comments: PostComment[];
+  onClose: () => void;
+  onSubmit: (text: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+
+  function submit() {
+    const text = draft.trim();
+    if (!text) return;
+    onSubmit(text);
+    setDraft("");
+  }
+
+  return (
+    <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View style={styles.commentsCard}>
+          <View style={styles.commentsHeader}>
+            <Text style={styles.modalTitle}>Commentaires</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Fermer" onPress={onClose}>
+              <Text style={styles.closeIcon}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={styles.commentsList} contentContainerStyle={styles.commentsContent}>
+            {comments.length ? comments.map((comment) => (
+              <View key={comment.id} style={styles.commentRow}>
+                <Text style={styles.commentAuthor}>{comment.author}</Text>
+                <Text style={styles.commentText}>{comment.text}</Text>
+              </View>
+            )) : <Text style={styles.modalDescription}>Aucun commentaire pour le moment.</Text>}
+          </ScrollView>
+          <View style={styles.commentComposer}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Écrire un commentaire..."
+              placeholderTextColor={theme.muted}
+              style={styles.commentInput}
+              maxLength={500}
+              onSubmitEditing={submit}
+              returnKeyType="send"
+            />
+            <Pressable accessibilityRole="button" onPress={submit} style={styles.commentSend}>
+              <Text style={styles.commentSendText}>Envoyer</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function StoryViewer({
+  story,
+  stories,
+  onClose,
+  onViewed,
+}: {
+  story: Story | null;
+  stories: Story[];
+  onClose: () => void;
+  onViewed: (storyId: string) => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const group = story ? stories.filter((item) => item.authorId === story.authorId) : [];
+  useEffect(() => {
+    setIndex(story ? Math.max(0, group.findIndex((item) => item.id === story.id)) : 0);
+  }, [story?.id]);
+  const current = group[index] ?? story;
+
+  if (!story || !current) return null;
+
+  function advance() {
+    onViewed(current.id);
+    if (index + 1 < group.length) setIndex(index + 1);
+    else onClose();
+  }
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.storyOverlay}>
+        <Image source={{ uri: current.mediaUri }} style={styles.storyImage} resizeMode="contain" />
+        <View style={styles.storyTop}>
+          <View style={styles.storyProgress}>
+            {group.map((item, itemIndex) => (
+              <View key={item.id} style={[styles.storyProgressSegment, itemIndex <= index && styles.storyProgressDone]} />
+            ))}
+          </View>
+          <View style={styles.storyAuthor}>
+            <Avatar uri={current.authorAvatar} size={32} />
+            <Text style={styles.storyAuthorName}>{current.authorName}</Text>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Fermer la story">
+              <Text style={styles.storyClose}>×</Text>
+            </Pressable>
+          </View>
+        </View>
+        <Pressable style={styles.storyTapArea} onPress={advance} accessibilityRole="button" accessibilityLabel="Story suivante" />
+      </View>
+    </Modal>
+  );
+}
+
+export function PlayerRow({
+  player,
+  followed,
+  onFollow,
+  onInvite,
+  onModerate,
+}: {
+  player: Player;
+  followed: boolean;
+  onFollow: () => void;
+  onInvite?: () => void;
+  onModerate?: () => void;
+}) {
+  return (
+    <View style={styles.playerRow}>
+      <View>
+        <Avatar uri={player.avatar} size={42} />
+        {player.online ? <View style={styles.onlineIndicator} /> : null}
+      </View>
+      <View style={styles.playerInfo}>
+        <Text style={styles.authorName}>{player.username}</Text>
+        <Text style={styles.mutedSmall}>
+          {player.rank} · {player.role} · {player.winRate}% de victoires
+        </Text>
+        <Text style={styles.playerStatus}>{player.status}</Text>
+      </View>
+      {onInvite ? <ActionButton label="Inviter" compact secondary onPress={onInvite} /> : null}
+      <ActionButton
+        label={followed ? "Suivi" : "Suivre"}
+        compact
+        onPress={onFollow}
+      />
+      {onModerate ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Options de sécurité pour ${player.username}`}
+          onPress={onModerate}
+          hitSlop={8}
+        >
+          <Text style={styles.moreButton}>···</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+export function FilterChips({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: readonly string[];
+  selected: string;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      {options.map((option) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: selected === option }}
+          key={option}
+          onPress={() => onSelect(option)}
+          style={[styles.chip, selected === option && styles.selectedChip]}
+        >
+          <Text style={[styles.chipText, selected === option && styles.selectedChipText]}>
+            {option}
+          </Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+export function ModerationSheet({
+  username,
+  visible,
+  onClose,
+  onBlock,
+  onReport,
+}: {
+  username: string | null;
+  visible: boolean;
+  onClose: () => void;
+  onBlock: (username: string) => void;
+  onReport: (username: string, reason: string) => void;
+}) {
+  const [reason, setReason] = useState("Harcèlement ou intimidation");
+  if (!username) return null;
+
+  const reasons = [
+    "Harcèlement ou intimidation",
+    "Contenu inapproprié",
+    "Triche ou comportement abusif",
+    "Spam ou publicité",
+  ];
+
+  return (
+    <Modal
+      animationType="fade"
+      transparent
+      visible={visible}
+      onRequestClose={onClose}
+      statusBarTranslucent
+    >
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalCard}>
+          <Text style={styles.eyebrow}>SÉCURITÉ DE LA COMMUNAUTÉ</Text>
+          <Text style={styles.modalTitle}>Compte · {username}</Text>
+          <Text style={styles.modalDescription}>
+            Les signalements sont confidentiels. Le blocage masque ce joueur de votre espace.
+          </Text>
+          <Text style={styles.fieldLabel}>Motif du signalement</Text>
+          <View style={styles.reasonList}>
+            {reasons.map((item) => (
+              <Pressable
+                key={item}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: reason === item }}
+                onPress={() => setReason(item)}
+                style={[styles.reasonOption, reason === item && styles.selectedReason]}
+              >
+                <Text style={styles.reasonText}>{item}</Text>
+                <Text style={styles.reasonMark}>{reason === item ? "●" : "○"}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <ActionButton label="Envoyer le signalement" onPress={() => onReport(username, reason)} />
+          <ActionButton
+            label="Bloquer ce compte"
+            secondary
+            onPress={() => onBlock(username)}
+          />
+          <Pressable accessibilityRole="button" onPress={onClose} style={styles.cancelButton}>
+            <Text style={styles.cancelText}>Annuler</Text>
+          </Pressable>
+          <Text style={styles.modalFootnote}>
+            Version démo : les signalements ne sont pas transmis à une équipe de modération.
+          </Text>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { flex: 1, backgroundColor: theme.background },
+  pageContent: { flexGrow: 1, paddingBottom: 36 },
+  page: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 20 },
+  pageHeading: { gap: 8, marginBottom: 4 },
+  eyebrow: { color: theme.muted, fontSize: 9, fontWeight: "700", letterSpacing: 1.6 },
+  pageTitle: { color: theme.text, fontSize: 28, fontWeight: "800", letterSpacing: -1 },
+  pageSubtitle: { color: theme.muted, fontSize: 12, lineHeight: 18 },
+  sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  sectionTitle: { color: theme.text, fontSize: 15, fontWeight: "700" },
+  avatar: { backgroundColor: theme.surfaceRaised },
+  badge: { borderWidth: 1, borderColor: theme.border, borderRadius: 30, paddingHorizontal: 9, paddingVertical: 5 },
+  badgeText: { color: "#d0d2d2", fontSize: 9, fontWeight: "600" },
+  actionButton: { minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: theme.text, paddingHorizontal: 13 },
+  actionText: { color: "#111517", fontSize: 10, fontWeight: "700" },
+  secondaryButton: { borderWidth: 1, borderColor: "#4b5255", backgroundColor: "transparent" },
+  secondaryText: { color: theme.text },
+  compactButton: { minHeight: 32, paddingHorizontal: 10 },
+  pressed: { opacity: 0.72 },
+  search: { height: 44, flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: theme.surface, paddingHorizontal: 12 },
+  searchInput: { flex: 1, color: theme.text, fontSize: 12 },
+  postCard: { overflow: "hidden", borderWidth: 1, borderColor: theme.border, borderRadius: 11, backgroundColor: theme.background, marginBottom: 20 },
+  postHeader: { position: "relative", zIndex: 5, elevation: 5, minHeight: 61, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
+  postAuthor: { flex: 1, gap: 4 },
+  postIdentity: { flexDirection: "row", alignItems: "center", gap: 5 },
+  nexusMark: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderRadius: 4, backgroundColor: "#9b7aff" },
+  nexusMarkText: { color: "#100d19", fontSize: 8, fontWeight: "900" },
+  followButton: { minHeight: 30, justifyContent: "center", borderRadius: 8, backgroundColor: "#9b7aff", paddingHorizontal: 12 },
+  followText: { color: "#100d19", fontSize: 9, fontWeight: "800" },
+  followingButton: { borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface },
+  followingText: { color: theme.text },
+  authorName: { color: theme.text, fontSize: 11, fontWeight: "700" },
+  mutedSmall: { color: theme.muted, fontSize: 9 },
+  moreButton: { color: theme.text, fontSize: 23, fontWeight: "700", letterSpacing: 2, paddingHorizontal: 4 },
+  repostLabel: { color: theme.muted, fontSize: 8, fontWeight: "600" },
+  menuAnchor: { position: "relative", zIndex: 5, alignItems: "flex-end" },
+  menuBubble: { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border, borderRadius: 16, backgroundColor: theme.surface },
+  postMenu: { position: "absolute", top: 36, right: 0, zIndex: 10, width: 230, borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: "#171c1f", paddingVertical: 4, shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 12, elevation: 8 },
+  menuItem: { minHeight: 35, justifyContent: "center", paddingHorizontal: 12 },
+  menuItemText: { color: theme.text, fontSize: 9, fontWeight: "500" },
+  postMedia: { width: "100%", aspectRatio: 1, backgroundColor: theme.surfaceRaised },
+  textMedia: { minHeight: 180, alignItems: "center", justifyContent: "center", backgroundColor: theme.surfaceRaised },
+  textMediaMark: { color: theme.text, fontSize: 70, fontWeight: "800", letterSpacing: -8 },
+  textMediaLabel: { color: theme.muted, fontSize: 9, fontWeight: "700", letterSpacing: 2 },
+  buildPanel: { gap: 5, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 5 },
+  buildTitle: { color: theme.text, fontSize: 11, fontWeight: "700" },
+  buildDescription: { color: theme.muted, fontSize: 10, lineHeight: 16 },
+  postActions: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12 },
+  socialActions: { flex: 1, flexDirection: "row", alignItems: "center", gap: 17 },
+  socialAction: { minWidth: 27, minHeight: 38, flexDirection: "row", alignItems: "center", gap: 4 },
+  socialCount: { color: "#c5c7c7", fontSize: 8 },
+  saveButton: { minWidth: 28, height: 38, alignItems: "center", justifyContent: "center" },
+  saveIcon: { color: theme.text, fontSize: 17 },
+  savedIcon: { color: "#fff" },
+  recommendButton: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 6 },
+  recommendIcon: { color: theme.text, fontSize: 19, fontWeight: "700" },
+  selectedIcon: { color: "#fff" },
+  actionLabel: { color: "#c5c7c7", fontSize: 10, fontWeight: "600" },
+  postKind: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1 },
+  caption: { color: "#d7d9d9", fontSize: 11, lineHeight: 17, paddingHorizontal: 13, paddingBottom: 7 },
+  postTags: { color: theme.muted, fontSize: 9, paddingHorizontal: 13, paddingBottom: 14 },
+  playerRow: { minHeight: 67, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: theme.border, paddingVertical: 10 },
+  playerInfo: { flex: 1, minWidth: 0, gap: 4 },
+  playerStatus: { color: "#b9bcbc", fontSize: 9 },
+  onlineIndicator: { position: "absolute", right: 0, bottom: 1, width: 10, height: 10, borderWidth: 2, borderColor: theme.background, borderRadius: 5, backgroundColor: "#d9dedb" },
+  chipRow: { flexDirection: "row", gap: 7, paddingVertical: 2 },
+  chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 20, backgroundColor: theme.surface, paddingHorizontal: 11, paddingVertical: 8 },
+  selectedChip: { borderColor: "#c7caca", backgroundColor: "#252b2d" },
+  chipText: { color: "#aeb2b3", fontSize: 9, fontWeight: "600" },
+  selectedChipText: { color: theme.text },
+  modalOverlay: { flex: 1, justifyContent: "center", padding: 16, backgroundColor: "#000b" },
+  modalCard: { width: "100%", maxWidth: 420, alignSelf: "center", gap: 12, borderWidth: 1, borderColor: theme.border, borderRadius: 14, backgroundColor: "#151a1d", padding: 20 },
+  commentsCard: { width: "100%", maxWidth: 520, height: "72%", alignSelf: "center", gap: 13, borderWidth: 1, borderColor: theme.border, borderRadius: 14, backgroundColor: "#151a1d", padding: 18 },
+  commentsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  closeIcon: { color: theme.text, fontSize: 24, paddingHorizontal: 5 },
+  commentsList: { flex: 1 },
+  commentsContent: { gap: 14, paddingVertical: 8 },
+  commentRow: { gap: 4 },
+  commentAuthor: { color: theme.text, fontSize: 10, fontWeight: "700" },
+  commentText: { color: "#d7d9d9", fontSize: 10, lineHeight: 15 },
+  commentComposer: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 },
+  commentInput: { flex: 1, minHeight: 40, borderWidth: 1, borderColor: theme.border, borderRadius: 7, color: theme.text, paddingHorizontal: 10, fontSize: 10 },
+  commentSend: { minHeight: 38, justifyContent: "center", paddingHorizontal: 10 },
+  commentSendText: { color: theme.text, fontSize: 10, fontWeight: "700" },
+  storyOverlay: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#050708" },
+  storyImage: { position: "absolute", width: "100%", height: "100%" },
+  storyTop: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingHorizontal: 14, paddingTop: 12 },
+  storyProgress: { flexDirection: "row", gap: 4, marginBottom: 10 },
+  storyProgressSegment: { flex: 1, height: 3, borderRadius: 2, backgroundColor: "#ffffff66" },
+  storyProgressDone: { backgroundColor: "#fff" },
+  storyAuthor: { flexDirection: "row", alignItems: "center", gap: 8 },
+  storyAuthorName: { flex: 1, color: "#fff", fontSize: 11, fontWeight: "700" },
+  storyClose: { color: "#fff", fontSize: 27, paddingHorizontal: 8 },
+  storyTapArea: { position: "absolute", top: 65, bottom: 0, left: 0, right: 0, zIndex: 1 },
+  modalTitle: { color: theme.text, fontSize: 20, fontWeight: "700" },
+  modalDescription: { color: theme.muted, fontSize: 11, lineHeight: 17 },
+  fieldLabel: { color: "#d2d4d4", fontSize: 10, fontWeight: "600" },
+  reasonList: { gap: 6 },
+  reasonOption: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderWidth: 1, borderColor: theme.border, borderRadius: 7, padding: 10 },
+  selectedReason: { borderColor: "#878e90", backgroundColor: theme.surfaceRaised },
+  reasonText: { color: "#e1e2e2", fontSize: 10 },
+  reasonMark: { color: theme.text, fontSize: 13 },
+  cancelButton: { alignItems: "center", padding: 7 },
+  cancelText: { color: theme.muted, fontSize: 10, fontWeight: "600" },
+  modalFootnote: { color: theme.muted, fontSize: 8, lineHeight: 12, textAlign: "center" },
+  notice: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, backgroundColor: theme.surface, padding: 11 },
+  noticeText: { color: "#c5c8c8", fontSize: 10, lineHeight: 15 },
+});
