@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "expo-router";
 import {
   Modal,
   Pressable,
@@ -22,6 +23,7 @@ import { PLAYERS, RANKS, ROLES, useNexus, type Player } from "../../context/Nexu
 import { theme } from "../../constants/theme";
 
 export default function CommunityScreen() {
+  const router = useRouter();
   const {
     players,
     posts,
@@ -153,7 +155,7 @@ export default function CommunityScreen() {
 
   return (
     <>
-      <Page reserveRightRail>
+      <Page>
         <PageHeading
           eyebrow="ÉQUIPEZ-VOUS POUR LA VICTOIRE"
           title="Communauté."
@@ -234,6 +236,18 @@ export default function CommunityScreen() {
           <ActionButton label="Créer une équipe" onPress={() => setCreateTeamVisible(true)} />
         </View>
 
+        <View style={styles.tournamentCard}>
+          <View style={styles.tournamentCopy}>
+            <Text style={styles.challengeTitle}>Organisez une compétition</Text>
+            <Text style={styles.challengeBody}>Créez un tournoi communautaire et envoyez-le pour validation.</Text>
+          </View>
+          <ActionButton
+            label="Créer une compétition"
+            secondary
+            onPress={() => router.push("/competitions/create")}
+          />
+        </View>
+
         <View style={styles.challenge}>
           <Text style={styles.eyebrow}>DÉFI COMMUNAUTAIRE · CETTE SEMAINE</Text>
           <Text style={styles.challengeTitle}>Le cinq idéal</Text>
@@ -310,6 +324,8 @@ const styles = StyleSheet.create({
   rankText: { color: theme.muted, fontSize: 8 },
   leaderScore: { color: theme.text, fontSize: 10, fontWeight: "700" },
   challenge: { gap: 9, borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface, padding: 15 },
+  tournamentCard: { flexDirection: "row", alignItems: "center", gap: 14, borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface, padding: 14 },
+  tournamentCopy: { flex: 1, gap: 6 },
   eyebrow: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1.3 },
   challengeTitle: { color: theme.text, fontSize: 14, fontWeight: "700" },
   challengeBody: { color: theme.muted, fontSize: 10, lineHeight: 15 },

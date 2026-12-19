@@ -135,7 +135,7 @@ export default function HomeScreen() {
 
   return (
     <>
-      <Page reserveRightRail>
+      <Page>
         <View style={styles.brandHeader}>
           <Image
             source={require("../../../assets/nexus-logo.png")}

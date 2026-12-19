@@ -46,7 +46,7 @@ export default function ExploreScreen() {
 
   return (
     <>
-      <Page reserveRightRail>
+      <Page>
         <PageHeading
           eyebrow="DÉCOUVRIR LA COMMUNAUTÉ"
           title="Explorer."

@@ -17,36 +17,21 @@ import type { ComponentProps, ReactNode } from "react";
 import { VideoView, useVideoPlayer } from "expo-video";
 import type { Player, Post, PostComment, Story } from "../context/NexusContext";
 import { theme } from "../constants/theme";
-import {
-  FEED_MAX_WIDTH,
-  getFeedRightRailGap,
-  RIGHT_RAIL_BREAKPOINT,
-  RIGHT_RAIL_EDGE_GAP,
-  RIGHT_RAIL_WIDTH,
-} from "../constants/layout";
+import { FEED_MAX_WIDTH } from "../constants/layout";
 
 export function Page({
   children,
-  reserveRightRail = false,
   maxWidth = FEED_MAX_WIDTH,
-  centered = false,
 }: {
   children: ReactNode;
-  reserveRightRail?: boolean;
   maxWidth?: number;
-  centered?: boolean;
 }) {
   const { width } = useWindowDimensions();
   const spacing = Math.min(28, Math.max(14, width * 0.045));
-  const railVisible = reserveRightRail && width >= RIGHT_RAIL_BREAKPOINT;
-  const rightRailInset = RIGHT_RAIL_WIDTH + RIGHT_RAIL_EDGE_GAP + getFeedRightRailGap(width);
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={[
-        styles.pageContent,
-        railVisible && { paddingRight: rightRailInset },
-      ]}
+      contentContainerStyle={styles.pageContent}
       keyboardShouldPersistTaps="handled"
     >
       <View
@@ -55,9 +40,7 @@ export function Page({
           { maxWidth },
           {
             padding: spacing,
-            paddingLeft: width >= 760 ? 0 : spacing,
-            paddingRight: railVisible ? 0 : spacing,
-            alignSelf: centered || width < 760 ? "center" : "flex-start",
+            alignSelf: "center",
           },
         ]}
       >
@@ -508,7 +491,7 @@ function SocialAction({
   );
 }
 
-function CommentsSheet({
+export function CommentsSheet({
   visible,
   comments,
   allowComments,

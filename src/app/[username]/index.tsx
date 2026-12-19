@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Avatar, Notice, Page } from "../../components/NexusUI";
-import { useNexus } from "../../context/NexusContext";
+import { Avatar, Page } from "../../components/NexusUI";
+import { useNexus, type Player, type Post } from "../../context/NexusContext";
+import { usePersonalProfile } from "../../context/PersonalProfileContext";
 import { apiRequest } from "../../lib/api";
 import { theme } from "../../constants/theme";
 
 type PublicProfile = {
   username: string;
-  rank: string;
-  role: string;
+  rank: string | null;
+  role: string | null;
   avatar_url: string | null;
   post_count: number;
   followers_count: number;
@@ -21,38 +22,65 @@ type PublicProfile = {
 export default function PublicProfileScreen() {
   const { username } = useLocalSearchParams<{ username: string }>();
   const router = useRouter();
-  const { sessionToken } = useNexus();
+  const { sessionToken, apiConfigured, players, posts } = useNexus();
+  const { profile: personalProfile } = usePersonalProfile();
   const [profile, setProfile] = useState<PublicProfile | null>(null);
-  const [error, setError] = useState("");
+  const [offline, setOffline] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
+    const localProfile = createLocalProfile(username, players, posts, personalProfile);
+    if (!apiConfigured) {
+      setProfile(localProfile);
+      setOffline(true);
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setLoading(true);
     apiRequest<{ profile: PublicProfile }>(`/api/users/${encodeURIComponent(username)}`, sessionToken)
       .then(({ profile: result }) => {
         if (active) {
           setProfile(result);
-          setError("");
+          setOffline(false);
         }
       })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Impossible de charger ce profil.");
+      .catch(() => {
+        if (active) {
+          setProfile(localProfile);
+          setOffline(true);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [sessionToken, username]);
+    return () => { active = false; };
+  }, [apiConfigured, personalProfile, players, posts, sessionToken, username]);
+
+  function goBack() {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }
 
   return (
     <Page>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Retour"
-        onPress={() => router.back()}
+        onPress={goBack}
         style={styles.backButton}
       >
         <Ionicons name="arrow-back" size={20} color={theme.text} />
       </Pressable>
-      {error ? <Notice>{error}</Notice> : null}
+      {offline ? (
+        <View style={styles.offlineBanner}>
+          <Ionicons name="cloud-offline-outline" size={14} color={theme.muted} />
+          <Text style={styles.offlineText}>API Neon hors ligne · profil local affiché</Text>
+        </View>
+      ) : null}
       {profile ? (
         <View style={styles.profile}>
           <View style={styles.identity}>
@@ -69,7 +97,9 @@ export default function PublicProfileScreen() {
             </View>
             <View style={styles.details}>
               <Text style={styles.username}>@{profile.username}</Text>
-              <Text style={styles.rank}>{profile.rank} · {profile.role}</Text>
+              <Text style={styles.rank}>
+                {profile.rank && profile.role ? `${profile.rank} · ${profile.role}` : "Profil local"}
+              </Text>
             </View>
           </View>
           <View style={styles.stats}>
@@ -98,9 +128,31 @@ export default function PublicProfileScreen() {
             {profile.note_text ? "Remarque publique · expire après 24 h" : "Aucune remarque publique"}
           </Text>
         </View>
-      ) : !error ? <Text style={styles.loading}>Chargement du profil…</Text> : null}
+      ) : loading ? <Text style={styles.loading}>Chargement du profil…</Text> : null}
     </Page>
   );
+}
+
+function createLocalProfile(
+  username: string,
+  players: Player[],
+  posts: Post[],
+  personalProfile: ReturnType<typeof usePersonalProfile>["profile"],
+): PublicProfile {
+  const normalizedUsername = username.toLowerCase();
+  const player = players.find((item) => item.username.toLowerCase() === normalizedUsername)
+    ?? posts.find((item) => item.author.username.toLowerCase() === normalizedUsername)?.author;
+  const isPersonalProfile = personalProfile.username.toLowerCase() === normalizedUsername;
+  return {
+    username: player?.username ?? (isPersonalProfile ? personalProfile.username : username),
+    rank: player?.rank ?? null,
+    role: player?.role ?? null,
+    avatar_url: player?.avatar ?? (isPersonalProfile ? personalProfile.photoUri : null),
+    post_count: posts.filter((item) => item.author.username.toLowerCase() === normalizedUsername).length,
+    followers_count: 0,
+    following_count: 0,
+    note_text: null,
+  };
 }
 
 function Stat({ value, label, onPress }: { value: number; label: string; onPress?: () => void }) {
@@ -121,6 +173,8 @@ function Stat({ value, label, onPress }: { value: number; label: string; onPress
 const styles = StyleSheet.create({
   backButton: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border, borderRadius: 10, marginBottom: 22 },
   profile: { gap: 22 },
+  offlineBanner: { flexDirection: "row", alignItems: "center", gap: 7, borderWidth: 1, borderColor: theme.border, borderRadius: 8, backgroundColor: theme.surface, paddingHorizontal: 10, paddingVertical: 8 },
+  offlineText: { color: theme.muted, fontSize: 10 },
   identity: { flexDirection: "row", alignItems: "center", gap: 20 },
   avatarColumn: { position: "relative", alignItems: "center", paddingTop: 26 },
   noteBubble: { position: "absolute", top: 0, zIndex: 1, maxWidth: 132, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, backgroundColor: theme.surfaceRaised },

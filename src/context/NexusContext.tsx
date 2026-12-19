@@ -227,7 +227,9 @@ const initialPosts: Post[] = [
   },
 ];
 
-type CreatePost = Omit<Post, "id" | "author" | "recommendations" | "likes" | "reposts" | "createdAt">;
+type CreatePost = Omit<Post, "id" | "author" | "recommendations" | "likes" | "reposts" | "createdAt"> & {
+  localAuthor?: Pick<Player, "id" | "username" | "avatar">;
+};
 
 type PersistedState = {
   posts: Post[];
@@ -329,8 +331,9 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   const [remoteStories, setRemoteStories] = useState<Story[]>([]);
   const [remoteFollowedIds, setRemoteFollowedIds] = useState<string[]>([]);
   const archivingPostIds = useRef(new Set<string>());
-  const savingPostIds = useRef(new Set<string>());
-  const repostingPostIds = useRef(new Set<string>());
+  const likeRequestVersions = useRef(new Map<string, number>());
+  const saveRequestVersions = useRef(new Map<string, number>());
+  const repostRequestVersions = useRef(new Map<string, number>());
 
   useEffect(() => {
     let active = true;
@@ -627,30 +630,31 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   }, [sessionToken, remoteFollowedIds]);
 
   const addPost = useCallback(async (post: CreatePost) => {
+    const { localAuthor, ...postData } = post;
     if (sessionToken) {
-      const mediaUrl = post.mediaUri && post.mediaKind
-        ? await uploadMedia(post.mediaUri, post.mediaKind, sessionToken)
-        : post.mediaUri;
+      const mediaUrl = postData.mediaUri && postData.mediaKind
+        ? await uploadMedia(postData.mediaUri, postData.mediaKind, sessionToken)
+        : postData.mediaUri;
       const result = await apiRequest<{ post: { id: string; created_at: string } }>("/api/posts", sessionToken, {
         method: "POST",
         body: JSON.stringify({
-          kind: post.kind,
-          caption: post.caption,
-          location: post.location,
-          emoji: post.emoji,
-          collaborators: post.collaborators ?? [],
-          commentsEnabled: post.commentsEnabled ?? true,
-          rank: post.rank,
-          role: post.role,
+          kind: postData.kind,
+          caption: postData.caption,
+          location: postData.location,
+          emoji: postData.emoji,
+          collaborators: postData.collaborators ?? [],
+          commentsEnabled: postData.commentsEnabled ?? true,
+          rank: postData.rank,
+          role: postData.role,
           mediaUrl,
-          mediaKind: post.mediaKind,
-          hero: post.hero,
-          buildItems: post.buildItems,
+          mediaKind: postData.mediaKind,
+          hero: postData.hero,
+          buildItems: postData.buildItems,
         }),
       });
       if (!account) throw new Error("Profil de compte indisponible.");
       const remotePost: Post = {
-        ...post,
+        ...postData,
         id: result.post.id,
         author: {
           ...PLAYERS[0],
@@ -673,15 +677,15 @@ export function NexusProvider({ children }: { children: ReactNode }) {
     setState((current) => ({
       ...current,
       posts: [{
-        ...post,
+        ...postData,
         id: `${createdAtEpoch}-${Math.random().toString(36).slice(2, 8)}`,
         author: {
           ...PLAYERS[0],
-          id: "alex.morgan",
-          username: "alex.morgan",
-          rank: post.rank,
-          role: post.role,
-          avatar: avatar("photo-1534528741775-53994a69daeb"),
+          id: localAuthor?.id ?? "alex.morgan",
+          username: localAuthor?.username ?? "alex.morgan",
+          rank: postData.rank,
+          role: postData.role,
+          avatar: localAuthor?.avatar ?? avatar("photo-1534528741775-53994a69daeb"),
         },
         recommendations: 0,
         likes: 0,
@@ -823,69 +827,103 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleLike = useCallback((postId: string) => {
+    const shouldLike = !state.likedPostIds.includes(postId);
+    const isRemotePost = Boolean(sessionToken && remotePosts.some((post) => post.id === postId));
     setState((current) => {
-      const like = !current.likedPostIds.includes(postId);
       return {
         ...current,
-        likedPostIds: like
-          ? [...current.likedPostIds, postId]
+        likedPostIds: shouldLike
+          ? [...new Set([...current.likedPostIds, postId])]
           : current.likedPostIds.filter((id) => id !== postId),
-        posts: current.posts.map((post) => post.id === postId
-          ? { ...post, likes: Math.max(0, post.likes + (like ? 1 : -1)) }
+        posts: isRemotePost ? current.posts : current.posts.map((post) => post.id === postId
+          ? { ...post, likes: Math.max(0, post.likes + (shouldLike ? 1 : -1)) }
           : post),
       };
     });
-    if (sessionToken && remotePosts.some((post) => post.id === postId)) {
+    if (isRemotePost && sessionToken) {
+      setRemotePosts((current) => current.map((post) => post.id === postId
+        ? { ...post, likes: Math.max(0, post.likes + (shouldLike ? 1 : -1)) }
+        : post));
+      const version = (likeRequestVersions.current.get(postId) ?? 0) + 1;
+      likeRequestVersions.current.set(postId, version);
       apiRequest<{ liked: boolean }>(`/api/posts/${postId}/like`, sessionToken, { method: "POST" })
-        .then(({ liked }) => setRemotePosts((current) => current.map((post) =>
-          post.id === postId ? { ...post, likes: Math.max(0, post.likes + (liked ? 1 : -1)) } : post,
-        )))
+        .then(({ liked }) => {
+          if (likeRequestVersions.current.get(postId) !== version || liked === shouldLike) return;
+          setState((current) => ({
+            ...current,
+            likedPostIds: liked
+              ? [...new Set([...current.likedPostIds, postId])]
+              : current.likedPostIds.filter((id) => id !== postId),
+          }));
+          setRemotePosts((current) => current.map((post) => post.id === postId
+            ? { ...post, likes: Math.max(0, post.likes + (liked ? 1 : -1)) }
+            : post));
+        })
         .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible d’enregistrer le j’aime."));
     }
-  }, [sessionToken, remotePosts]);
+  }, [sessionToken, remotePosts, state.likedPostIds]);
 
   const toggleSave = useCallback((postId: string) => {
     const originalPostId = remotePosts.find((post) => post.id === postId)?.repostOfPostId ?? postId;
     const isRemotePost = Boolean(sessionToken && remotePosts.some((post) => post.id === originalPostId));
-    if (isRemotePost && savingPostIds.current.has(originalPostId)) return;
-
     const wasSaved = state.savedPostIds.includes(originalPostId);
-    const updateSavedState = (saved: boolean) => {
-      setState((current) => ({
-        ...current,
-        savedPostIds: saved
-          ? [...new Set([...current.savedPostIds, originalPostId])]
-          : current.savedPostIds.filter((id) => id !== originalPostId),
-      }));
-    };
-    updateSavedState(!wasSaved);
+    const shouldSave = !wasSaved;
+    const updateSavedState = (saved: boolean) => setState((current) => ({
+      ...current,
+      savedPostIds: saved
+        ? [...new Set([...current.savedPostIds, originalPostId])]
+        : current.savedPostIds.filter((id) => id !== originalPostId),
+    }));
+    updateSavedState(shouldSave);
 
     if (isRemotePost && sessionToken) {
-      savingPostIds.current.add(originalPostId);
+      const version = (saveRequestVersions.current.get(originalPostId) ?? 0) + 1;
+      saveRequestVersions.current.set(originalPostId, version);
       apiRequest<{ saved: boolean }>(`/api/posts/${encodeURIComponent(originalPostId)}/save`, sessionToken, {
         method: "POST",
       })
-        .then(({ saved }) => updateSavedState(saved))
-        .catch((error: unknown) => {
-          updateSavedState(wasSaved);
-          setStorageError(error instanceof Error ? error.message : "Impossible d’enregistrer le favori.");
+        .then(({ saved }) => {
+          if (saveRequestVersions.current.get(originalPostId) === version && saved !== shouldSave) {
+            updateSavedState(saved);
+          }
         })
-        .finally(() => savingPostIds.current.delete(originalPostId));
-      return;
+        .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible d’enregistrer le favori."));
     }
   }, [sessionToken, remotePosts, state.savedPostIds]);
 
   const toggleRepost = useCallback((postId: string) => {
     const originalPostId = remotePosts.find((post) => post.id === postId)?.repostOfPostId ?? postId;
     if (sessionToken && remotePosts.some((post) => post.id === originalPostId)) {
-      if (repostingPostIds.current.has(originalPostId)) return;
-      repostingPostIds.current.add(originalPostId);
+      const shouldRepost = !state.repostedPostIds.includes(originalPostId);
+      setState((current) => ({
+        ...current,
+        repostedPostIds: shouldRepost
+          ? [...new Set([...current.repostedPostIds, originalPostId])]
+          : current.repostedPostIds.filter((id) => id !== originalPostId),
+      }));
+      setRemotePosts((current) => current.map((post) => post.id === originalPostId
+        ? { ...post, reposts: Math.max(0, post.reposts + (shouldRepost ? 1 : -1)) }
+        : post));
+      const version = (repostRequestVersions.current.get(originalPostId) ?? 0) + 1;
+      repostRequestVersions.current.set(originalPostId, version);
       apiRequest<{ reposted: boolean }>(
         `/api/posts/${encodeURIComponent(originalPostId)}/repost`,
         sessionToken,
         { method: "POST" },
       )
         .then(({ reposted }) => {
+          if (repostRequestVersions.current.get(originalPostId) !== version) return;
+          if (reposted !== shouldRepost) {
+            setState((current) => ({
+              ...current,
+              repostedPostIds: reposted
+                ? [...new Set([...current.repostedPostIds, originalPostId])]
+                : current.repostedPostIds.filter((id) => id !== originalPostId),
+            }));
+            setRemotePosts((current) => current.map((post) => post.id === originalPostId
+              ? { ...post, reposts: Math.max(0, post.reposts + (reposted ? 1 : -1)) }
+              : post));
+          }
           setState((current) => {
             const ids = new Set(current.repostedPostIds);
             if (reposted) ids.add(originalPostId);
@@ -906,20 +944,14 @@ export function NexusProvider({ children }: { children: ReactNode }) {
                   repostedBy: account?.username ?? "Vous",
                   createdAt: "à l’instant",
                 }]),
-                ...current.map((post) => post.id === originalPostId && !alreadyReposted
-                  ? { ...post, reposts: post.reposts + 1 }
-                  : post),
+                ...current,
               ];
             }
             return current
-              .filter((post) => post.id !== repostId)
-              .map((post) => post.id === originalPostId
-                ? { ...post, reposts: Math.max(0, post.reposts - 1) }
-                : post);
+              .filter((post) => post.id !== repostId);
           });
         })
-        .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible de republier."))
-        .finally(() => repostingPostIds.current.delete(originalPostId));
+        .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible de republier."));
       return;
     }
 
@@ -963,7 +995,7 @@ export function NexusProvider({ children }: { children: ReactNode }) {
         ],
       };
     });
-  }, [sessionToken, remotePosts, account]);
+  }, [sessionToken, remotePosts, account, state.repostedPostIds]);
 
   const addComment = useCallback((postId: string, text: string) => {
     const cleanText = text.trim();

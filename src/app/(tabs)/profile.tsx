@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { Alert, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -37,9 +37,10 @@ const profileTabs = [
 type ProfileTab = (typeof profileTabs)[number]["id"];
 
 export default function ProfileScreen() {
-  const { posts, followedPlayers, savedPosts, repostedPosts, account, apiConfigured, sessionToken } = useNexus();
+  const { posts, players, followedPlayers, savedPosts, repostedPosts, account, apiConfigured, sessionToken } = useNexus();
   const { profile, updateHighlights, loaded: profileLoaded } = usePersonalProfile();
   const { width } = useWindowDimensions();
+  const { username: requestedUsername } = useLocalSearchParams<{ username?: string }>();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
   const [publicProfile, setPublicProfile] = useState<PublicProfile | null>(null);
@@ -64,16 +65,29 @@ export default function ProfileScreen() {
   const [editHighlightId, setEditHighlightId] = useState<string | null>(null);
   const [editHighlightTitle, setEditHighlightTitle] = useState("");
   const [editHighlightCoverId, setEditHighlightCoverId] = useState("");
-  const username = account?.username ?? profile.username;
-  const relationUsername = account?.username ?? profile.username;
-  const websiteUrl = getWebsiteUrl(profile.website);
-  const myPosts = posts.filter((post) => post.author.username === username);
+  const ownUsername = account?.username ?? profile.username;
+  const username = requestedUsername?.trim() || ownUsername;
+  const isOwnProfile = username.toLowerCase() === ownUsername.toLowerCase();
+  const relationUsername = username;
+  const targetPlayer = isOwnProfile
+    ? undefined
+    : players.find((player) => player.username.toLowerCase() === username.toLowerCase())
+      ?? posts.find((post) => post.author.username.toLowerCase() === username.toLowerCase())?.author;
+  const displayAvatar = isOwnProfile
+    ? profile.photoUri
+    : targetPlayer?.avatar ?? "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=240&q=80";
+  const websiteLinks = (isOwnProfile ? [profile.website, profile.website2, profile.website3] : [])
+    .flatMap((website) => {
+      const url = getWebsiteUrl(website);
+      return url ? [{ url, label: new URL(url).hostname }] : [];
+    });
+  const myPosts = posts.filter((post) => post.author.username.toLowerCase() === username.toLowerCase());
   const repostsByOriginalId = new Map<string, (typeof posts)[number]>();
   for (const post of posts) {
     const originalId = post.repostOfPostId ?? post.id;
-    const isCurrentUserRepost = post.repostedBy === username
-      || post.repostedBy === "Vous"
-      || Boolean(post.repostOfPostId && repostedPosts.has(originalId));
+    const isCurrentUserRepost = post.repostedBy?.toLowerCase() === username.toLowerCase()
+      || (isOwnProfile && (post.repostedBy === "Vous"
+        || Boolean(post.repostOfPostId && repostedPosts.has(originalId))));
     if (isCurrentUserRepost) {
       repostsByOriginalId.set(originalId, post);
     }
@@ -82,7 +96,7 @@ export default function ProfileScreen() {
   const favoritesByOriginalId = new Map<string, (typeof posts)[number]>();
   for (const post of posts) {
     const originalId = post.repostOfPostId ?? post.id;
-    if (!savedPosts.has(originalId)) continue;
+    if (!isOwnProfile || !savedPosts.has(originalId)) continue;
     const current = favoritesByOriginalId.get(originalId);
     if (!current || !post.repostOfPostId) favoritesByOriginalId.set(originalId, post);
   }
@@ -96,8 +110,11 @@ export default function ProfileScreen() {
         : activeTab === "reposts"
           ? reposts
           : [];
+  const visibleProfileTabs = profileTabs.filter((tab) => isOwnProfile || tab.id !== "favorites");
   const avatarSize = width >= 600 ? 150 : 88;
-  const activeHighlight = profile.highlights.find((item) => item.id === viewerHighlightId) ?? null;
+  const activeHighlight = isOwnProfile
+    ? profile.highlights.find((item) => item.id === viewerHighlightId) ?? null
+    : null;
   const activeHighlightItem = activeHighlight?.items[viewerItemIndex] ?? null;
   const advanceHighlight = useCallback(() => {
     if (!activeHighlight) return;
@@ -114,7 +131,18 @@ export default function ProfileScreen() {
   }, []);
 
   useEffect(() => {
-    if (!profileLoaded || !sessionToken) return;
+    setActiveTab("posts");
+    setPublicProfile(null);
+    setProfileLoadError("");
+    setNoteModalVisible(false);
+    setCreatorVisible(false);
+    setViewerHighlightId(null);
+    setViewerMenuVisible(false);
+    setEditHighlightId(null);
+  }, [username]);
+
+  useEffect(() => {
+    if (!isOwnProfile || !profileLoaded || !sessionToken) return;
     let active = true;
     apiRequest<{ highlights: Highlight[] }>("/api/me/highlights", sessionToken)
       .then(async ({ highlights }) => {
@@ -139,7 +167,7 @@ export default function ProfileScreen() {
     return () => {
       active = false;
     };
-  }, [profileLoaded, sessionToken]);
+  }, [isOwnProfile, profileLoaded, sessionToken]);
 
   useEffect(() => {
     if (!activeHighlight || !activeHighlightItem || activeHighlightItem.type === "video" || viewerPaused || viewerMenuVisible || editHighlightId) return;
@@ -161,7 +189,7 @@ export default function ProfileScreen() {
   }, [activeHighlight, editHighlightId, viewerItemIndex, viewerMenuVisible, viewerPaused, viewerProgress]);
 
   useFocusEffect(useCallback(() => {
-    if (!apiConfigured || !account) {
+    if (!apiConfigured || (isOwnProfile && !account)) {
       setPublicProfile(null);
       setProfileLoadError("");
       return;
@@ -183,7 +211,7 @@ export default function ProfileScreen() {
     return () => {
       active = false;
     };
-  }, [apiConfigured, account, relationUsername, sessionToken]));
+  }, [apiConfigured, account, isOwnProfile, relationUsername, sessionToken]));
 
   function openNoteModal() {
     setNoteDraft(publicProfile?.note_text ?? "");
@@ -220,9 +248,8 @@ export default function ProfileScreen() {
     }
   }
 
-  function openWebsite() {
-    if (!websiteUrl) return;
-    void Linking.openURL(websiteUrl).catch((error: unknown) => {
+  function openWebsite(url: string) {
+    void Linking.openURL(url).catch((error: unknown) => {
       Alert.alert(
         "Lien non disponible",
         error instanceof Error ? error.message : "Impossible d’ouvrir ce site Web.",
@@ -421,33 +448,47 @@ export default function ProfileScreen() {
   }
 
   return (
-    <Page reserveRightRail>
+    <Page>
       <View style={styles.profile}>
         <View style={styles.profileHeader}>
           <View style={[styles.avatarColumn, { width: avatarSize }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Modifier la remarque publique"
-              onPress={openNoteModal}
-              style={styles.noteBubble}
-            >
-              <Text numberOfLines={2} style={styles.noteText}>{publicProfile?.note_text || "Remarque…"}</Text>
-            </Pressable>
-            <Avatar uri={profile.photoUri} size={avatarSize} />
+            {isOwnProfile ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Modifier la remarque publique"
+                onPress={openNoteModal}
+                style={styles.noteBubble}
+              >
+                <Text numberOfLines={2} style={styles.noteText}>{publicProfile?.note_text || "Remarque…"}</Text>
+              </Pressable>
+            ) : publicProfile?.note_text ? (
+              <View style={styles.noteBubble}>
+                <Text numberOfLines={2} style={styles.noteText}>{publicProfile.note_text}</Text>
+              </View>
+            ) : null}
+            <Avatar uri={displayAvatar} size={avatarSize} />
           </View>
           <View style={styles.profileDetails}>
             <View style={styles.handleRow}>
-              <Text numberOfLines={1} style={styles.handle}>@{profile.username}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Paramètres"
-                onPress={() => router.push("/settings")}
-                hitSlop={10}
-              >
-                <Ionicons name="settings-outline" size={22} color={theme.text} />
-              </Pressable>
+              <Text numberOfLines={1} style={styles.handle}>@{username}</Text>
+              {isOwnProfile ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Paramètres"
+                  onPress={() => router.push("/settings")}
+                  hitSlop={10}
+                >
+                  <Ionicons name="settings-outline" size={22} color={theme.text} />
+                </Pressable>
+              ) : null}
             </View>
-            <Text style={styles.name}>{profile.displayName}</Text>
+            <Text style={styles.name}>
+              {isOwnProfile
+                ? profile.displayName
+                : targetPlayer
+                  ? `${targetPlayer.rank} · ${targetPlayer.role}`
+                  : "Profil public"}
+            </Text>
             <View style={styles.stats}>
               <Stat
                 value={String(publicProfile?.post_count ?? myPosts.length)}
@@ -463,7 +504,7 @@ export default function ProfileScreen() {
                 })}
               />
               <Stat
-                value={String(publicProfile?.following_count ?? followedPlayers.size)}
+                value={String(publicProfile?.following_count ?? (isOwnProfile ? followedPlayers.size : 0))}
                 label="suivi(e)s"
                 onPress={() => router.push({
                   pathname: "/[username]/relations",
@@ -472,74 +513,82 @@ export default function ProfileScreen() {
               />
             </View>
             {profileLoadError ? <Text style={styles.profileError}>{profileLoadError}</Text> : null}
-            {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
-            {websiteUrl ? (
+            {isOwnProfile && profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
+            {websiteLinks.map(({ url, label }, index) => (
               <Pressable
+                key={`${url}-${index}`}
                 accessibilityRole="link"
-                onPress={openWebsite}
+                accessibilityLabel={`Ouvrir ${label}`}
+                onPress={() => openWebsite(url)}
                 style={styles.profileLink}
               >
                 <Ionicons name="link-outline" size={14} color={theme.text} />
-                <Text numberOfLines={1} style={styles.profileLinkText}>{profile.website} + 2</Text>
+                <Text numberOfLines={1} style={styles.profileLinkText}>{label}</Text>
               </Pressable>
-            ) : null}
+            ))}
           </View>
         </View>
 
-        <View style={styles.profileActions}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push("/settings")}
-            style={styles.profileAction}
-          >
-            <Text style={styles.profileActionText}>Modifier le profil</Text>
-          </Pressable>
-        </View>
+        {isOwnProfile ? (
+          <View style={styles.profileActions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push("/settings")}
+              style={styles.profileAction}
+            >
+              <Text style={styles.profileActionText}>Modifier le profil</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.highlightsRow}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Créer un contenu à la une"
-            onPress={openHighlightCreator}
-            style={styles.highlight}
-          >
-            <View style={styles.highlightCircle}>
-              <Ionicons name="add" size={32} color={theme.muted} />
-            </View>
-            <Text style={styles.highlightLabel}>Nouveau</Text>
-          </Pressable>
-          {profile.highlights.map((highlight) => {
-            const cover = highlight.items.find((item) => item.id === highlight.coverId) ?? highlight.items[0];
-            return (
+        {isOwnProfile ? (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.highlightsRow}
+            >
               <Pressable
-                key={highlight.id}
                 accessibilityRole="button"
-                accessibilityLabel={`Voir le contenu à la une ${highlight.title}`}
-                onPress={() => {
-                  setViewerHighlightId(highlight.id);
-                  setViewerItemIndex(0);
-                  setViewerProgress(0);
-                  setViewerPaused(false);
-                  setViewerMuted(false);
-                }}
+                accessibilityLabel="Créer un contenu à la une"
+                onPress={openHighlightCreator}
                 style={styles.highlight}
               >
                 <View style={styles.highlightCircle}>
-                  <HighlightThumbnail item={cover} mode="cover" />
+                  <Ionicons name="add" size={32} color={theme.muted} />
                 </View>
-                <Text numberOfLines={1} style={styles.highlightLabel}>{highlight.title}</Text>
+                <Text style={styles.highlightLabel}>Nouveau</Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
-        {highlightNotice ? <Text style={styles.highlightNotice}>{highlightNotice}</Text> : null}
+              {profile.highlights.map((highlight) => {
+                const cover = highlight.items.find((item) => item.id === highlight.coverId) ?? highlight.items[0];
+                return (
+                  <Pressable
+                    key={highlight.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Voir le contenu à la une ${highlight.title}`}
+                    onPress={() => {
+                      setViewerHighlightId(highlight.id);
+                      setViewerItemIndex(0);
+                      setViewerProgress(0);
+                      setViewerPaused(false);
+                      setViewerMuted(false);
+                    }}
+                    style={styles.highlight}
+                  >
+                    <View style={styles.highlightCircle}>
+                      <HighlightThumbnail item={cover} mode="cover" />
+                    </View>
+                    <Text numberOfLines={1} style={styles.highlightLabel}>{highlight.title}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            {highlightNotice ? <Text style={styles.highlightNotice}>{highlightNotice}</Text> : null}
+          </>
+        ) : null}
 
         <View style={styles.profileTabs}>
-          {profileTabs.map((tab) => (
+          {visibleProfileTabs.map((tab) => (
             <Pressable
               key={tab.id}
               accessibilityRole="tab"
@@ -587,9 +636,11 @@ export default function ProfileScreen() {
         ) : (
           <View style={styles.emptyGrid}>
             <Ionicons name={activeTab === "favorites" ? "bookmark-outline" : "images-outline"} size={30} color={theme.muted} />
-            <Text style={styles.emptyTitle}>{activeTab === "posts" ? "Votre fil commence ici." : "Aucun contenu pour le moment."}</Text>
+            <Text style={styles.emptyTitle}>
+              {activeTab === "posts" && isOwnProfile ? "Votre fil commence ici." : "Aucun contenu pour le moment."}
+            </Text>
             <Text style={styles.emptyText}>
-              {activeTab === "posts"
+              {activeTab === "posts" && isOwnProfile
                 ? "Partagez un moment ou un build pour le retrouver sur votre profil."
                 : "Les contenus de cet onglet apparaîtront ici."}
             </Text>

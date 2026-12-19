@@ -24,6 +24,8 @@ export type PersonalProfile = {
   displayName: string;
   photoUri: string;
   website: string;
+  website2: string;
+  website3: string;
   bio: string;
   gender: Gender;
   highlights: Highlight[];
@@ -36,6 +38,8 @@ export const DEFAULT_PERSONAL_PROFILE: PersonalProfile = {
   displayName: "Zevra",
   photoUri: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=240&q=80",
   website: "zevrajewelleryofficial-bxzexfls9-aarons-projects-b963fd45.vercel.app",
+  website2: "",
+  website3: "",
   bio: "",
   gender: "Préfère ne pas préciser",
   highlights: [],
@@ -94,6 +98,8 @@ function parseProfile(value: string): PersonalProfile {
       ? stored.photoUri
       : DEFAULT_PERSONAL_PROFILE.photoUri,
     website: typeof stored.website === "string" ? stored.website : DEFAULT_PERSONAL_PROFILE.website,
+    website2: typeof stored.website2 === "string" ? stored.website2 : "",
+    website3: typeof stored.website3 === "string" ? stored.website3 : "",
     bio: typeof stored.bio === "string" ? stored.bio : DEFAULT_PERSONAL_PROFILE.bio,
     gender,
     highlights: parseHighlights(stored.highlights),

@@ -96,7 +96,7 @@ export default function PostScreen() {
 
   return (
     <>
-      <Page maxWidth={780} centered>
+      <Page maxWidth={780}>
         <View style={styles.topBar}>
           <Pressable
             accessibilityRole="button"

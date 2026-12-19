@@ -13,19 +13,12 @@ import {
   View,
 } from "react-native";
 import type { ComponentProps } from "react";
-import { RightRail } from "../../components/RightRail";
 import { usePersonalProfile } from "../../context/PersonalProfileContext";
 import { theme } from "../../constants/theme";
-import {
-  FEED_MAX_WIDTH,
-  getFeedRightRailGap,
-  RIGHT_RAIL_BREAKPOINT,
-  RIGHT_RAIL_EDGE_GAP,
-  RIGHT_RAIL_WIDTH,
-} from "../../constants/layout";
 
 const tabItems = [
   { name: "index", title: "Accueil", icon: "home-outline", activeIcon: "home" },
+  { name: "videos", title: "Vidéos", icon: "play-circle-outline", activeIcon: "play-circle" },
   { name: "explore", title: "Explorer", icon: "compass-outline", activeIcon: "compass" },
   { name: "publish", title: "Publier", icon: "add-circle-outline", activeIcon: "add-circle" },
   { name: "community", title: "Communauté", icon: "people-outline", activeIcon: "people" },
@@ -41,7 +34,7 @@ type SidebarItem = {
 
 const sidebarItems: SidebarItem[] = [
   { label: "Accueil", icon: "home-outline", activeIcon: "home", href: "/" },
-  { label: "Vidéos", icon: "play-circle-outline", activeIcon: "play-circle" },
+  { label: "Vidéos", icon: "play-circle-outline", activeIcon: "play-circle", href: "/videos" },
   { label: "Messages", icon: "paper-plane-outline" },
   { label: "Rechercher", icon: "search-outline", href: "/explore" },
   { label: "Notifications", icon: "heart-outline", activeIcon: "heart" },
@@ -54,7 +47,7 @@ const sidebarItems: SidebarItem[] = [
   { label: "Plus", icon: "menu-outline" },
 ];
 
-const SIDEBAR_MAIN_GAP = 100;
+const SIDEBAR_MAIN_GAP = 32;
 const SIDEBAR_COLLAPSED_WIDTH = 72;
 const SIDEBAR_EXPANDED_WIDTH = 220;
 
@@ -66,32 +59,6 @@ export default function TabLayout() {
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const sidebarWidth = useRef(new Animated.Value(SIDEBAR_COLLAPSED_WIDTH)).current;
   const desktop = width >= 760;
-  const showRightRail = width >= RIGHT_RAIL_BREAKPOINT;
-  const feedGap = getFeedRightRailGap(width);
-  const feedWidthBreakpoint =
-    width
-    - SIDEBAR_MAIN_GAP
-    - RIGHT_RAIL_WIDTH
-    - RIGHT_RAIL_EDGE_GAP
-    - feedGap
-    - FEED_MAX_WIDTH;
-  const railLeft = feedWidthBreakpoint > SIDEBAR_COLLAPSED_WIDTH
-    && feedWidthBreakpoint < SIDEBAR_EXPANDED_WIDTH
-    ? sidebarWidth.interpolate({
-        inputRange: [SIDEBAR_COLLAPSED_WIDTH, feedWidthBreakpoint, SIDEBAR_EXPANDED_WIDTH],
-        outputRange: [
-          getRightRailLeft(SIDEBAR_COLLAPSED_WIDTH, width),
-          getRightRailLeft(feedWidthBreakpoint, width),
-          getRightRailLeft(SIDEBAR_EXPANDED_WIDTH, width),
-        ],
-      })
-    : sidebarWidth.interpolate({
-        inputRange: [SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_EXPANDED_WIDTH],
-        outputRange: [
-          getRightRailLeft(SIDEBAR_COLLAPSED_WIDTH, width),
-          getRightRailLeft(SIDEBAR_EXPANDED_WIDTH, width),
-        ],
-      });
 
   useEffect(() => {
     Animated.timing(sidebarWidth, {
@@ -220,32 +187,8 @@ export default function TabLayout() {
           ))}
         </Tabs>
       </View>
-      {showRightRail ? (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[styles.rightRailOverlay, { left: railLeft }]}
-        >
-          <ScrollView showsVerticalScrollIndicator={false} style={styles.rightRailScroll}>
-            <RightRail />
-          </ScrollView>
-        </Animated.View>
-      ) : null}
     </View>
   );
-}
-
-function getRightRailLeft(sidebarWidth: number, viewportWidth: number) {
-  const feedGap = getFeedRightRailGap(viewportWidth);
-  const availableFeedWidth = Math.max(
-    0,
-    viewportWidth
-      - sidebarWidth
-      - SIDEBAR_MAIN_GAP
-      - RIGHT_RAIL_WIDTH
-      - RIGHT_RAIL_EDGE_GAP
-      - feedGap,
-  );
-  return sidebarWidth + SIDEBAR_MAIN_GAP + Math.min(FEED_MAX_WIDTH, availableFeedWidth) + feedGap;
 }
 
 function SidebarNavButton({
@@ -342,17 +285,18 @@ function SidebarNavButton({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.background },
+  root: { flex: 1, minHeight: 0, backgroundColor: theme.background },
   desktopRoot: { flexDirection: "row", columnGap: SIDEBAR_MAIN_GAP },
-  tabsContainer: { flex: 1, minWidth: 0 },
+  tabsContainer: { flex: 1, minWidth: 0, minHeight: 0 },
   sidebar: {
     flexShrink: 0,
     height: "100%",
+    minHeight: 0,
     borderRightWidth: 1,
     borderRightColor: theme.border,
     backgroundColor: theme.background,
   },
-  sidebarScroll: { flex: 1 },
+  sidebarScroll: { flex: 1, minHeight: 0, overflow: "scroll" },
   sidebarContent: {
     flexGrow: 1,
     alignItems: "stretch",
@@ -409,13 +353,4 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   sidebarLabelActive: { color: theme.text },
-  rightRailOverlay: {
-    position: "absolute",
-    top: 24,
-    bottom: 14,
-    width: RIGHT_RAIL_WIDTH,
-    backgroundColor: theme.background,
-    zIndex: 2,
-  },
-  rightRailScroll: { flex: 1 },
 });

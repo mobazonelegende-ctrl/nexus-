@@ -82,9 +82,11 @@ export default function SettingsScreen() {
       setNotice(`La bio ne peut pas dépasser ${MAX_BIO_LENGTH} caractères.`);
       return;
     }
-    if (draft.website.trim() && !getWebsiteUrl(draft.website)) {
-      setNotice("Saisissez une adresse Web HTTPS valide.");
-      return;
+    for (const website of [draft.website, draft.website2, draft.website3]) {
+      if (website.trim() && !getWebsiteUrl(website)) {
+        setNotice("Chaque lien doit être une adresse Web HTTPS valide.");
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -94,7 +96,14 @@ export default function SettingsScreen() {
           body: JSON.stringify({ avatarUrl: draft.photoUri }),
         });
       }
-      updateProfile({ ...draft, username, displayName: draft.displayName.trim(), website: draft.website.trim() });
+      updateProfile({
+        ...draft,
+        username,
+        displayName: draft.displayName.trim(),
+        website: draft.website.trim(),
+        website2: draft.website2.trim(),
+        website3: draft.website3.trim(),
+      });
     } catch (error) {
       setNotice(error instanceof Error ? `Impossible d’enregistrer la photo : ${error.message}` : "Impossible d’enregistrer la photo.");
       return;
@@ -209,14 +218,36 @@ export default function SettingsScreen() {
 
               <View style={styles.card}>
                 <View style={styles.stack}>
-                  <Field
-                    label="Site Web"
-                    accessory={<Text style={styles.websiteMore}>+ 2</Text>}
-                    horizontal={horizontalFields}
-                  >
+                  <Field label="Site Web" horizontal={horizontalFields}>
                     <TextInput
                       value={draft.website}
                       onChangeText={(website) => setDraft((current) => ({ ...current, website }))}
+                      placeholder="https://exemple.com"
+                      placeholderTextColor={theme.muted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      maxLength={250}
+                      style={styles.input}
+                    />
+                  </Field>
+                  <Field label="Lien supplémentaire 1" horizontal={horizontalFields}>
+                    <TextInput
+                      value={draft.website2}
+                      onChangeText={(website2) => setDraft((current) => ({ ...current, website2 }))}
+                      placeholder="https://exemple.com"
+                      placeholderTextColor={theme.muted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      maxLength={250}
+                      style={styles.input}
+                    />
+                  </Field>
+                  <Field label="Lien supplémentaire 2" horizontal={horizontalFields}>
+                    <TextInput
+                      value={draft.website3}
+                      onChangeText={(website3) => setDraft((current) => ({ ...current, website3 }))}
                       placeholder="https://exemple.com"
                       placeholderTextColor={theme.muted}
                       autoCapitalize="none"
@@ -349,7 +380,6 @@ const styles = StyleSheet.create({
   horizontalControl: { flex: 1, minWidth: 0 },
   fieldLabel: { color: "#9ca3af", fontSize: 12, fontWeight: "500" },
   input: { width: "100%", minHeight: 44, borderWidth: 1, borderColor: "#262a30", borderRadius: 10, backgroundColor: "#0d0f12", color: "#f5f5f5", paddingHorizontal: 12, fontSize: 13 },
-  websiteMore: { color: "#9ca3af", backgroundColor: "#22262e", borderRadius: 999, overflow: "hidden", paddingHorizontal: 9, paddingVertical: 3, fontSize: 11, fontWeight: "600" },
   bioInput: { minHeight: 86, paddingTop: 10 },
   counter: { color: "#9ca3af", fontSize: 11 },
   genderOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
