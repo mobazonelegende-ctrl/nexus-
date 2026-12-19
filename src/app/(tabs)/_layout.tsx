@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import type { ComponentProps } from "react";
 import { RightRail } from "../../components/RightRail";
+import { usePersonalProfile } from "../../context/PersonalProfileContext";
 import { theme } from "../../constants/theme";
 import {
   FEED_MAX_WIDTH,
@@ -61,6 +62,7 @@ export default function TabLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const { width } = useWindowDimensions();
+  const { profile } = usePersonalProfile();
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const sidebarWidth = useRef(new Animated.Value(SIDEBAR_COLLAPSED_WIDTH)).current;
   const desktop = width >= 760;
@@ -136,6 +138,7 @@ export default function TabLayout() {
                     item={item}
                     active={href === pathname || (href === "/" && pathname === "/")}
                     expanded={sidebarExpanded}
+                    profileAvatarUri={item.label === "Profil" ? profile.photoUri : undefined}
                     onPress={href ? () => router.push(href) : undefined}
                   />
                 );
@@ -203,7 +206,9 @@ export default function TabLayout() {
                 title: item.title,
                 tabBarButton: desktop ? () => null : undefined,
                 tabBarAccessibilityLabel: item.title,
-                tabBarIcon: ({ focused }) => (
+                tabBarIcon: ({ focused }) => item.name === "profile" && profile.photoUri ? (
+                  <Image source={{ uri: profile.photoUri }} style={styles.tabProfileAvatar} />
+                ) : (
                   <Ionicons
                     name={focused ? item.activeIcon : item.icon}
                     size={item.name === "publish" ? 25 : 22}
@@ -247,11 +252,13 @@ function SidebarNavButton({
   item,
   active,
   expanded,
+  profileAvatarUri,
   onPress,
 }: {
   item: SidebarItem;
   active: boolean;
   expanded: boolean;
+  profileAvatarUri?: string;
   onPress?: () => void;
 }) {
   const hover = useRef(new Animated.Value(0)).current;
@@ -306,11 +313,15 @@ function SidebarNavButton({
           { transform: [{ scale: hoverScale }, { scale: pressScale }] },
         ]}
       >
-        <Ionicons
-          name={active ? item.activeIcon ?? item.icon : item.icon}
-          size={25}
-          color={active ? theme.text : theme.muted}
-        />
+        {item.label === "Profil" && profileAvatarUri ? (
+          <Image source={{ uri: profileAvatarUri }} style={styles.sidebarProfileAvatar} />
+        ) : (
+          <Ionicons
+            name={active ? item.activeIcon ?? item.icon : item.icon}
+            size={25}
+            color={active ? theme.text : theme.muted}
+          />
+        )}
       </Animated.View>
       <Animated.Text
         pointerEvents="none"
@@ -387,6 +398,8 @@ const styles = StyleSheet.create({
     backgroundColor: theme.surfaceRaised,
   },
   sidebarIcon: { zIndex: 1 },
+  sidebarProfileAvatar: { width: 27, height: 27, borderRadius: 14, borderWidth: 1, borderColor: "#ffffff33" },
+  tabProfileAvatar: { width: 23, height: 23, borderRadius: 12, borderWidth: 1, borderColor: "#ffffff33" },
   sidebarLabel: {
     position: "absolute",
     left: 56,

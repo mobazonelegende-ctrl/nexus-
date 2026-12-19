@@ -35,11 +35,15 @@ utilisez l’URL transférée du port 4000; `localhost` sur un téléphone dési
 téléphone, pas votre poste de développement. Configurez `CORS_ORIGINS` avec
 l’origine Web publiée avant tout déploiement.
 
-L’API prend en charge les comptes, le fil, les joueurs, les suivis, les likes,
-commentaires, favoris, signalements, blocages, stories hébergées et équipes.
+L’API prend en charge les comptes, les profils publics et leurs remarques
+éphémères (24 h), les listes d’abonnés/abonnements, le fil, les joueurs, les
+likes, commentaires, favoris, republications, archivage idempotent,
+signalements, blocages, stories hébergées, équipes et compétitions créées par
+un compte connecté.
 Les modifications sans compte restent conservées localement. Les défis et
 statistiques de jeu restent des démonstrations, faute de source de données de jeu
-connectée.
+connectée. La création de compétitions nécessite un compte connecté, l’API et
+l’application de la migration Neon.
 
 ## Téléversement Cloudflare R2
 
@@ -63,5 +67,9 @@ La limite actuelle dans le sélecteur est de 50 Mo par fichier.
 - Cinq onglets : Accueil, Explorer, Publier, Communauté et Profil
 - Recherche de joueurs par rang et rôle, classement et défi communautaire
 - Stories des joueurs suivis, avec expiration après 24 heures
+- Contenus à la une avec photos et vidéos, sélection de couverture, lecteur et synchronisation Neon/R2 pour les comptes connectés (les vidéos nécessitent une connexion)
 - Partage de moments, vidéos et builds, avec j’aime, commentaires, republications et favoris
-- API Neon pour comptes, publications, recherche de joueurs, équipes et modération
+- Suppression des publications par leur auteur, avec contrôle d’accès côté API
+- Compétitions enregistrées dans Neon et affichées au compte organisateur, en attente de validation
+- Paiement Wave et transmission des justificatifs non intégrés; aucun paiement n’est demandé dans l’application
+- API Neon pour comptes, publications, compétitions, recherche de joueurs, équipes et modération

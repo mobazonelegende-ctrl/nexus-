@@ -2,12 +2,12 @@ import { useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ExpoLinking from "expo-linking";
 import * as Clipboard from "expo-clipboard";
-import { Platform, Share, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   ModerationSheet,
   Notice,
   Page,
-  PageHeading,
   PostCard,
 } from "../../components/NexusUI";
 import { useNexus } from "../../context/NexusContext";
@@ -29,6 +29,8 @@ export default function PostScreen() {
     toggleSave,
     toggleRepost,
     addComment,
+    deletePost,
+    archivePost,
     blockPlayer,
     reportPlayer,
   } = useNexus();
@@ -67,31 +69,85 @@ export default function PostScreen() {
     }
   }
 
+  async function removePost() {
+    if (!post) return;
+    try {
+      await deletePost(post.id);
+      router.replace("/");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Impossible de supprimer la publication.");
+    }
+  }
+
+  async function archivePublication() {
+    if (!post) return;
+    try {
+      await archivePost(post.id);
+      router.replace("/");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Impossible d’archiver cette publication.");
+    }
+  }
+
+  function goBack() {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }
+
   return (
     <>
-      <Page>
-        <PageHeading eyebrow="FIL DE LA COMMUNAUTÉ" title="Publication." subtitle="Une publication partagée avec les joueurs NEXUS." />
+      <Page maxWidth={780} centered>
+        <View style={styles.topBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retour"
+            onPress={goBack}
+            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="arrow-back" size={17} color={theme.text} />
+            <Text style={styles.backText}>Retour</Text>
+          </Pressable>
+          <View style={styles.topBarTitle}>
+            <Text style={styles.topBarKicker}>FIL DE LA COMMUNAUTÉ</Text>
+            <Text style={styles.topBarHeading}>Publication</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Partager la publication"
+            onPress={() => void share()}
+            style={({ pressed }) => [styles.shareButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="paper-plane-outline" size={18} color={theme.text} />
+          </Pressable>
+        </View>
         {notice ? <Notice>{notice}</Notice> : null}
         {post ? (
           <PostCard
             post={post}
-            liked={likedPosts.has(post.id)}
-            saved={savedPosts.has(post.id)}
+            liked={likedPosts.has(post.repostOfPostId ?? post.id)}
+            saved={savedPosts.has(post.repostOfPostId ?? post.id)}
             reposted={repostedPosts.has(post.repostOfPostId ?? post.id)}
             followed={followedPlayers.has(post.author.id)}
             isOwnPost={account ? account.id === post.author.id : post.author.id === "alex.morgan"}
             comments={commentsByPost[post.id] ?? []}
-            onLike={() => toggleLike(post.id)}
+            onLike={() => toggleLike(post.repostOfPostId ?? post.id)}
             onFollow={() => toggleFollow(post.author.id)}
-            onComment={(text) => addComment(post.id, text)}
+            onComment={(text) => addComment(post.repostOfPostId ?? post.id, text)}
             onRepost={() => toggleRepost(post.repostOfPostId ?? post.id)}
             onShare={share}
-            onSave={() => toggleSave(post.id)}
+            onSave={() => toggleSave(post.repostOfPostId ?? post.id)}
             onReport={() => setModerationTarget(post.author.id)}
             onAboutAccount={() => setNotice(`Compte @${post.author.username} · ${post.rank} · ${post.role} · ${post.author.winRate}% de victoires.`)}
             onAboutPost={() => setNotice(`${post.kind} · publiée ${post.createdAt} · ${post.likes} j’aime.`)}
             onOpen={() => setNotice("Vous consultez déjà cette publication.")}
+            onOpenProfile={account ? () => router.push({
+              pathname: "/[username]",
+              params: { username: post.author.username },
+            }) : undefined}
             onCopyLink={copyLink}
+            onDelete={removePost}
+            onArchive={archivePublication}
+            mediaMaxHeight={460}
           />
         ) : (
           <View style={styles.missing}>
@@ -119,6 +175,14 @@ export default function PostScreen() {
 }
 
 const styles = StyleSheet.create({
+  topBar: { width: "100%", minHeight: 54, flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 4, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.border },
+  backButton: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "#2c333f", borderRadius: 10, backgroundColor: "#161a20", paddingHorizontal: 11 },
+  backText: { color: theme.text, fontSize: 12, fontWeight: "600" },
+  topBarTitle: { flex: 1, gap: 2 },
+  topBarKicker: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1.2 },
+  topBarHeading: { color: theme.text, fontSize: 16, fontWeight: "700" },
+  shareButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#2c333f", borderRadius: 10, backgroundColor: "#161a20" },
+  pressed: { opacity: 0.72 },
   missing: { borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: theme.surface, padding: 18 },
   missingText: { color: theme.muted, fontSize: 11 },
 });

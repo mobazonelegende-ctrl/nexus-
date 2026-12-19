@@ -2,12 +2,21 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { pool } from "./db.js";
 
-const migrationUrl = new URL("../neon/migrations/001_initial_schema.sql", import.meta.url);
-const migration = await readFile(fileURLToPath(migrationUrl), "utf8");
+const migrationFiles = [
+  "001_initial_schema.sql",
+  "002_post_details.sql",
+  "003_competitions.sql",
+  "004_social_profile.sql",
+  "005_profile_highlights.sql",
+];
 
 try {
-  await pool.query(migration);
-  console.log("NEXUS Neon schema applied.");
+  for (const file of migrationFiles) {
+    const migrationUrl = new URL(`../neon/migrations/${file}`, import.meta.url);
+    const migration = await readFile(fileURLToPath(migrationUrl), "utf8");
+    await pool.query(migration);
+    console.log(`Applied ${file}.`);
+  }
 } finally {
   await pool.end();
 }

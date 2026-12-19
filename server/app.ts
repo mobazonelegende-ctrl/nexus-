@@ -24,6 +24,18 @@ const mediaContentTypeSchema = z.enum([
   "image/jpeg", "image/png", "image/webp",
   "video/mp4", "video/quicktime", "video/webm",
 ]);
+const competitionTeamSizeSchema = z.enum(["5 contre 5 (standard)", "3 contre 3", "2 contre 2", "1 contre 1"]);
+const competitionFormatSchema = z.enum([
+  "Élimination directe",
+  "Double élimination",
+  "Groupes puis élimination",
+  "Championnat (toutes les équipes se rencontrent)",
+]);
+const competitionRegionSchema = z.enum(["Afrique", "Europe", "Asie", "Amérique"]);
+const competitionVisibilitySchema = z.enum(["Public", "Privé"]);
+const competitionMinimumRankSchema = z.enum([
+  "Sans restriction", "Mythique", "Légende", "Épique", "Maître", "Grand Maître",
+]);
 
 function configuredHttpsUrl(value: string | undefined, name: string, allowPath = false) {
   if (!value) return undefined;
@@ -184,6 +196,172 @@ export function createApp() {
     response.json({ user: result.rows[0] });
   }));
 
+  app.put("/api/me/avatar", requireAuth, asyncRoute(async (request, response) => {
+    const parsed = z.object({
+      avatarUrl: z.string().url().max(2048),
+    }).safeParse(request.body);
+    if (!parsed.success || !isValidMediaUrl(parsed.data?.avatarUrl)) {
+      response.status(400).json({ error: "L’avatar doit être une URL HTTPS hébergée." });
+      return;
+    }
+    const result = await pool.query(
+      `update public.profiles
+       set avatar_url = $2
+       where id = $1
+       returning id, username, rank, role, avatar_url, status, created_at`,
+      [request.user!.id, parsed.data.avatarUrl],
+    );
+    if (!result.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    response.json({ user: result.rows[0] });
+  }));
+
+  const highlightItemSchema = z.object({
+    id: z.string().min(1).max(80),
+    url: z.string().url().max(2048),
+    type: mediaKindSchema,
+    createdAt: z.iso.datetime(),
+  });
+  const highlightSchema = z.object({
+    id: z.string().min(1).max(80),
+    title: z.string().trim().min(1).max(30),
+    coverId: z.string().min(1).max(80),
+    createdAt: z.iso.datetime(),
+    items: z.array(highlightItemSchema).min(1).max(50),
+  }).superRefine((highlight, context) => {
+    if (!highlight.items.some((item) => item.id === highlight.coverId)) {
+      context.addIssue({ code: "custom", path: ["coverId"], message: "La couverture doit être un média du contenu à la une." });
+    }
+    if (highlight.items.some((item) => !isValidMediaUrl(item.url))) {
+      context.addIssue({ code: "custom", path: ["items"], message: "Les médias doivent utiliser une URL HTTPS hébergée." });
+    }
+  });
+
+  app.get("/api/me/highlights", requireAuth, asyncRoute(async (request, response) => {
+    const result = await pool.query<{ highlights: unknown }>(
+      "select highlights from public.profiles where id = $1",
+      [request.user!.id],
+    );
+    if (!result.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    response.json({ highlights: result.rows[0].highlights });
+  }));
+
+  app.put("/api/me/highlights", requireAuth, asyncRoute(async (request, response) => {
+    const parsed = z.object({
+      highlights: z.array(highlightSchema).max(50),
+    }).safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({ error: "Les contenus à la une sont invalides." });
+      return;
+    }
+    const result = await pool.query<{ highlights: unknown }>(
+      `update public.profiles
+       set highlights = $2::jsonb
+       where id = $1
+       returning highlights`,
+      [request.user!.id, JSON.stringify(parsed.data.highlights)],
+    );
+    if (!result.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    response.json({ highlights: result.rows[0].highlights });
+  }));
+
+  app.get("/api/users/:username", asyncRoute(async (request, response) => {
+    const username = z.string().trim().min(2).max(30).parse(request.params.username);
+    const result = await pool.query(
+      `select p.id, p.username, p.rank, p.role, p.avatar_url,
+              p.highlights,
+              (select count(*)::int from public.posts posts
+               where posts.author_id = p.id
+                 and not exists(select 1 from public.archived_posts a
+                   where a.user_id = p.id and a.post_id = posts.id)) as post_count,
+              (select count(*)::int from public.follows f where f.followed_id = p.id) as followers_count,
+              (select count(*)::int from public.follows f where f.follower_id = p.id) as following_count,
+              case when p.note_expires_at > now() then p.note_text else null end as note_text,
+              case when p.note_expires_at > now() then p.note_updated_at else null end as note_updated_at,
+              case when p.note_expires_at > now() then p.note_expires_at else null end as note_expires_at
+       from public.profiles p
+       where lower(p.username) = lower($1)`,
+      [username],
+    );
+    if (!result.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    response.json({ profile: result.rows[0] });
+  }));
+
+  app.get("/api/users/:username/relations", requireAuth, asyncRoute(async (request, response) => {
+    const username = z.string().trim().min(2).max(30).parse(request.params.username);
+    const tab = z.enum(["followers", "following"]).parse(request.query.tab ?? "followers");
+    const owner = await pool.query<{ id: string }>(
+      "select id from public.profiles where lower(username) = lower($1)",
+      [username],
+    );
+    if (!owner.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    const relations = await pool.query(
+      `select p.id, p.username, p.rank, p.role, p.avatar_url, p.status
+       from public.follows f
+       join public.profiles p on p.id = case when $2 = 'followers' then f.follower_id else f.followed_id end
+       where case when $2 = 'followers' then f.followed_id else f.follower_id end = $1
+       order by f.created_at desc
+       limit 500`,
+      [owner.rows[0].id, tab],
+    );
+    response.json({ relations: relations.rows });
+  }));
+
+  app.put("/api/me/note", requireAuth, asyncRoute(async (request, response) => {
+    const parsed = z.object({ text: z.string().trim().max(60) }).safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({ error: "La remarque doit contenir au maximum 60 caractères." });
+      return;
+    }
+    const text = parsed.data.text || null;
+    const result = await pool.query(
+      `update public.profiles
+       set note_text = $2,
+           note_updated_at = case when $2 is null then null else now() end,
+           note_expires_at = case when $2 is null then null else now() + interval '24 hours' end
+       where id = $1
+       returning note_text, note_updated_at, note_expires_at`,
+      [request.user!.id, text],
+    );
+    if (!result.rows[0]) {
+      response.status(404).json({ error: "Profil introuvable." });
+      return;
+    }
+    response.json({ note: result.rows[0] });
+  }));
+
+  app.delete("/api/followers/:id", requireAuth, asyncRoute(async (request, response) => {
+    const id = uuidParam(request);
+    await pool.query(
+      "delete from public.follows where follower_id = $1 and followed_id = $2",
+      [id, request.user!.id],
+    );
+    response.status(204).end();
+  }));
+
+  app.delete("/api/following/:id", requireAuth, asyncRoute(async (request, response) => {
+    const id = uuidParam(request);
+    await pool.query(
+      "delete from public.follows where follower_id = $1 and followed_id = $2",
+      [request.user!.id, id],
+    );
+    response.status(204).end();
+  }));
+
   app.post("/api/auth/logout", requireAuth, asyncRoute(async (request, response) => {
     await pool.query("delete from public.user_sessions where id = $1 and user_id = $2", [
       request.user!.sessionId, request.user!.id,
@@ -194,6 +372,87 @@ export function createApp() {
   app.post("/api/me/ping", requireAuth, asyncRoute(async (request, response) => {
     await pool.query("update public.profiles set last_seen_at = now() where id = $1", [request.user!.id]);
     response.status(204).end();
+  }));
+
+  app.get("/api/competitions", requireAuth, asyncRoute(async (request, response) => {
+    const result = await pool.query(
+      `select id, title, description, team_size, format, max_teams, region, minimum_rank,
+              start_date, registration_deadline, reward, rules, visibility, status, created_at
+       from public.competitions
+       where owner_id = $1
+       order by created_at desc
+       limit 100`,
+      [request.user!.id],
+    );
+    response.json({ competitions: result.rows });
+  }));
+
+  app.post("/api/competitions", requireAuth, asyncRoute(async (request, response) => {
+    const parsed = z.object({
+      title: z.string().trim().min(1).max(80),
+      description: z.string().trim().max(500).default(""),
+      teamSize: competitionTeamSizeSchema,
+      format: competitionFormatSchema,
+      maxTeams: z.union([z.literal(8), z.literal(16), z.literal(32), z.literal(64)]),
+      region: competitionRegionSchema,
+      minimumRank: competitionMinimumRankSchema,
+      startDate: z.iso.date(),
+      registrationDeadline: z.iso.date(),
+      reward: z.string().trim().max(300).default(""),
+      rules: z.string().trim().min(1).max(1500),
+      visibility: competitionVisibilitySchema,
+      accessCode: z.string().trim().max(32).optional(),
+    }).superRefine((value, context) => {
+      const today = new Date().toISOString().slice(0, 10);
+      if (value.startDate < today || value.registrationDeadline < today
+        || value.registrationDeadline > value.startDate) {
+        context.addIssue({
+          code: "custom",
+          path: ["startDate"],
+          message: "Dates invalides.",
+        });
+      }
+      if (value.visibility === "Privé" && !value.accessCode) {
+        context.addIssue({
+          code: "custom",
+          path: ["accessCode"],
+          message: "Un code d’accès est obligatoire pour un tournoi privé.",
+        });
+      }
+    }).safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({ error: "Vérifiez les informations, règles, dates et code d’accès de la compétition." });
+      return;
+    }
+
+    const accessCodeHash = parsed.data.visibility === "Privé" && parsed.data.accessCode
+      ? await bcrypt.hash(parsed.data.accessCode, 12)
+      : null;
+    const result = await pool.query(
+      `insert into public.competitions (
+         owner_id, title, description, team_size, format, max_teams, region, minimum_rank,
+         start_date, registration_deadline, reward, rules, visibility, access_code_hash
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       returning id, title, description, team_size, format, max_teams, region, minimum_rank,
+                 start_date, registration_deadline, reward, rules, visibility, status, created_at`,
+      [
+        request.user!.id,
+        parsed.data.title,
+        parsed.data.description,
+        parsed.data.teamSize,
+        parsed.data.format,
+        parsed.data.maxTeams,
+        parsed.data.region,
+        parsed.data.minimumRank,
+        parsed.data.startDate,
+        parsed.data.registrationDeadline,
+        parsed.data.reward,
+        parsed.data.rules,
+        parsed.data.visibility,
+        accessCodeHash,
+      ],
+    );
+    response.status(201).json({ competition: result.rows[0] });
   }));
 
   app.post("/api/media/sign", requireAuth, asyncRoute(async (request, response) => {
@@ -315,7 +574,8 @@ export function createApp() {
        )
        select p.feed_id as id, p.id as original_id, p.reposted_by_username,
               p.author_id, p.kind, p.caption, p.rank, p.role, p.media_url,
-              p.media_kind, p.hero, p.build_items, p.created_at,
+              p.media_kind, p.hero, p.build_items, p.location, p.emoji,
+              p.collaborators, p.comments_enabled, p.created_at,
               u.username, u.avatar_url,
               u.rank as author_rank, u.role as author_role,
               coalesce((select ps.win_rate from public.player_stats ps where ps.profile_id = u.id), 0)::int as author_win_rate,
@@ -336,6 +596,8 @@ export function createApp() {
        where not exists(select 1 from public.blocks b
          where (b.blocker_id = $1 and b.blocked_id = p.author_id)
             or (b.blocker_id = p.author_id and b.blocked_id = $1))
+         and not exists(select 1 from public.archived_posts a
+           where a.user_id = $1 and a.post_id = p.id)
          and not exists(select 1 from public.blocks b
            where p.reposter_id is not null
              and ((b.blocker_id = $1 and b.blocked_id = p.reposter_id)
@@ -356,6 +618,10 @@ export function createApp() {
       mediaKind: z.enum(["image", "video"]).optional(),
       hero: z.string().trim().max(60).optional(),
       buildItems: z.string().trim().max(180).optional(),
+      location: z.string().trim().min(1).max(80).optional(),
+      emoji: z.string().trim().min(1).max(16).optional(),
+      collaborators: z.array(z.string().trim().min(2).max(30).regex(/^[a-zA-Z0-9_.]+$/)).max(5).default([]),
+      commentsEnabled: z.boolean().default(true),
     }).safeParse(request.body);
     if (!parsed.success || !isValidMediaUrl(parsed.data?.mediaUrl)) {
       response.status(400).json({ error: "Publication invalide. Les médias doivent utiliser une URL HTTPS hébergée." });
@@ -377,16 +643,84 @@ export function createApp() {
       response.status(400).json({ error: "Un moment doit contenir une image hébergée." });
       return;
     }
+    const collaborators = parsed.data.collaborators.map((username) => username.toLowerCase());
+    if (new Set(collaborators).size !== collaborators.length) {
+      response.status(400).json({ error: "Chaque collaborateur ne peut être ajouté qu’une seule fois." });
+      return;
+    }
+    if (collaborators.length) {
+      const collaboratorProfiles = await pool.query<{ username: string }>(
+        `select username from public.profiles
+         where username = any($1::text[]) and id <> $2`,
+        [collaborators, request.user!.id],
+      );
+      if (collaboratorProfiles.rows.length !== collaborators.length) {
+        response.status(400).json({ error: "Un ou plusieurs collaborateurs sont introuvables." });
+        return;
+      }
+    }
     const result = await pool.query(
-      `insert into public.posts (author_id, kind, caption, rank, role, media_url, media_kind, hero, build_items)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id, created_at`,
+      `insert into public.posts (
+         author_id, kind, caption, rank, role, media_url, media_kind, hero, build_items,
+         location, emoji, collaborators, comments_enabled
+       )
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       returning id, created_at`,
       [
         request.user!.id, parsed.data.kind, parsed.data.caption, parsed.data.rank, parsed.data.role,
         parsed.data.mediaUrl ?? null, parsed.data.mediaKind ?? null,
         parsed.data.hero ?? null, parsed.data.buildItems ?? null,
+        parsed.data.location ?? null, parsed.data.emoji ?? null, collaborators,
+        parsed.data.commentsEnabled,
       ],
     );
     response.status(201).json({ post: result.rows[0] });
+  }));
+
+  app.delete("/api/posts/:id", requireAuth, asyncRoute(async (request, response) => {
+    const id = uuidParam(request);
+    const result = await pool.query(
+      "delete from public.posts where id = $1 and author_id = $2 returning id",
+      [id, request.user!.id],
+    );
+    if (!result.rows.length) {
+      response.status(404).json({ error: "Publication introuvable ou vous ne pouvez pas la supprimer." });
+      return;
+    }
+    response.json({ deleted: true });
+  }));
+
+  app.post("/api/posts/:id/archive", requireAuth, asyncRoute(async (request, response) => {
+    const id = uuidParam(request);
+    const result = await pool.query(
+      `insert into public.archived_posts (user_id, post_id)
+       select $1, p.id from public.posts p where p.id = $2 and p.author_id = $1
+       on conflict (user_id, post_id) do nothing
+       returning post_id`,
+      [request.user!.id, id],
+    );
+    if (!result.rows.length) {
+      const ownedPost = await pool.query(
+        "select 1 from public.posts where id = $1 and author_id = $2",
+        [id, request.user!.id],
+      );
+      if (!ownedPost.rows.length) {
+        response.status(404).json({ error: "Publication introuvable ou vous ne pouvez pas l’archiver." });
+        return;
+      }
+    }
+    response.json({ archived: true });
+  }));
+
+  app.delete("/api/posts/:id/archive", requireAuth, asyncRoute(async (request, response) => {
+    const id = uuidParam(request);
+    await pool.query(
+      `delete from public.archived_posts a
+       using public.posts p
+       where a.user_id = $1 and a.post_id = p.id and p.id = $2 and p.author_id = $1`,
+      [request.user!.id, id],
+    );
+    response.status(204).end();
   }));
 
   app.post("/api/posts/:id/like", requireAuth, asyncRoute(async (request, response) => {
@@ -420,6 +754,18 @@ export function createApp() {
 
   app.post("/api/posts/:id/comments", requireAuth, asyncRoute(async (request, response) => {
     const id = uuidParam(request);
+    const post = await pool.query<{ comments_enabled: boolean }>(
+      "select comments_enabled from public.posts where id = $1",
+      [id],
+    );
+    if (!post.rows.length) {
+      response.status(404).json({ error: "Publication introuvable." });
+      return;
+    }
+    if (!post.rows[0].comments_enabled) {
+      response.status(403).json({ error: "Les commentaires sont fermés pour cette publication." });
+      return;
+    }
     const parsed = z.object({ text: z.string().trim().min(1).max(500) }).safeParse(request.body);
     if (!parsed.success) {
       response.status(400).json({ error: "Un commentaire doit contenir de 1 à 500 caractères." });

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   Image,
+  Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,9 +28,13 @@ import {
 export function Page({
   children,
   reserveRightRail = false,
+  maxWidth = FEED_MAX_WIDTH,
+  centered = false,
 }: {
   children: ReactNode;
   reserveRightRail?: boolean;
+  maxWidth?: number;
+  centered?: boolean;
 }) {
   const { width } = useWindowDimensions();
   const spacing = Math.min(28, Math.max(14, width * 0.045));
@@ -46,11 +52,12 @@ export function Page({
       <View
         style={[
           styles.page,
+          { maxWidth },
           {
             padding: spacing,
             paddingLeft: width >= 760 ? 0 : spacing,
             paddingRight: railVisible ? 0 : spacing,
-            alignSelf: width >= 760 ? "flex-start" : "center",
+            alignSelf: centered || width < 760 ? "center" : "flex-start",
           },
         ]}
       >
@@ -183,12 +190,12 @@ export function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-function VideoMedia({ uri }: { uri: string }) {
+function VideoMedia({ uri, maxHeight }: { uri: string; maxHeight?: number }) {
   const player = useVideoPlayer(uri);
   return (
     <VideoView
       player={player}
-      style={styles.postMedia}
+      style={[styles.postMedia, maxHeight ? { maxHeight } : null]}
       contentFit="cover"
       nativeControls
       playsInline
@@ -197,13 +204,13 @@ function VideoMedia({ uri }: { uri: string }) {
   );
 }
 
-function ImageMedia({ uri }: { uri: string }) {
+function ImageMedia({ uri, maxHeight }: { uri: string; maxHeight?: number }) {
   const { width } = useWindowDimensions();
   const aspectRatio = width < 600 ? 0.95 : 1;
   return (
     <Image
       source={{ uri }}
-      style={[styles.postMedia, { aspectRatio }]}
+      style={[styles.postMedia, { aspectRatio }, maxHeight ? { maxHeight } : null]}
       resizeMode="cover"
     />
   );
@@ -227,7 +234,11 @@ export function PostCard({
   onAboutAccount,
   onAboutPost,
   onOpen,
+  onOpenProfile,
   onCopyLink,
+  onDelete,
+  onArchive,
+  mediaMaxHeight,
 }: {
   post: Post;
   liked: boolean;
@@ -246,20 +257,55 @@ export function PostCard({
   onAboutAccount: () => void;
   onAboutPost: () => void;
   onOpen: () => void;
+  onOpenProfile?: () => void;
   onCopyLink: () => void;
+  onDelete: () => void;
+  onArchive?: () => void;
+  mediaMaxHeight?: number;
 }) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [commentsVisible, setCommentsVisible] = useState(false);
+  const [deleteVisible, setDeleteVisible] = useState(false);
 
   function runMenuAction(action: () => void) {
     setMenuVisible(false);
     action();
   }
 
+  function requestDelete() {
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Supprimer cette publication ? Cette action est définitive.")) {
+        onDelete();
+      }
+      return;
+    }
+
+    setDeleteVisible(true);
+  }
+
+  function requestArchive() {
+    if (!onArchive) return;
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Archiver cette publication ?")) onArchive();
+      return;
+    }
+    Alert.alert("Archiver cette publication ?", "Elle sera masquée de votre fil.", [
+      { text: "Annuler", style: "cancel" },
+      { text: "Archiver", onPress: onArchive },
+    ]);
+  }
+
   return (
     <View style={styles.postCard}>
       <View style={styles.postHeader}>
-        <Avatar uri={post.author.avatar} size={42} />
+        <Pressable
+          accessibilityRole={onOpenProfile ? "button" : undefined}
+          accessibilityLabel={onOpenProfile ? `Voir le profil de ${post.author.username}` : undefined}
+          onPress={onOpenProfile}
+          disabled={!onOpenProfile}
+        >
+          <Avatar uri={post.author.avatar} size={42} />
+        </Pressable>
         <View style={styles.postAuthor}>
           {post.repostedBy ? (
             <Text style={styles.repostLabel}>
@@ -268,11 +314,17 @@ export function PostCard({
           ) : post.repostOfPostId ? (
             <Text style={styles.repostLabel}>↻ Vous avez republié</Text>
           ) : null}
-          <View style={styles.postIdentity}>
+          <Pressable
+            accessibilityRole={onOpenProfile ? "button" : undefined}
+            accessibilityLabel={onOpenProfile ? `Voir le profil de ${post.author.username}` : undefined}
+            onPress={onOpenProfile}
+            disabled={!onOpenProfile}
+            style={styles.postIdentity}
+          >
             <Text style={styles.authorName}>{post.author.username}</Text>
             <View style={styles.nexusMark}><Text style={styles.nexusMarkText}>N</Text></View>
             <Text style={styles.mutedSmall}>· {post.createdAt}</Text>
-          </View>
+          </Pressable>
           <Text style={styles.mutedSmall}>
             {post.rank} · {post.role}
           </Text>
@@ -308,15 +360,32 @@ export function PostCard({
               <MenuItem label="Accéder à la publication" onPress={() => runMenuAction(onOpen)} />
               <MenuItem label="Partager sur…" onPress={() => runMenuAction(onShare)} />
               <MenuItem label="Copier le lien" onPress={() => runMenuAction(onCopyLink)} />
+              {isOwnPost && !post.repostOfPostId && onArchive ? (
+                <MenuItem label="Archiver la publication" onPress={() => runMenuAction(requestArchive)} />
+              ) : null}
+              {isOwnPost && !post.repostOfPostId ? (
+                <MenuItem
+                  label="Supprimer la publication"
+                  danger
+                  onPress={() => runMenuAction(requestDelete)}
+                />
+              ) : null}
             </View>
           ) : null}
         </View>
       </View>
 
+      {post.location ? (
+        <View style={styles.postLocation}>
+          <Ionicons name="location-outline" size={13} color={theme.muted} />
+          <Text style={styles.postLocationText}>{post.location}</Text>
+        </View>
+      ) : null}
+
       {post.mediaUri && post.mediaKind === "video" ? (
-        <VideoMedia uri={post.mediaUri} />
+        <VideoMedia uri={post.mediaUri} maxHeight={mediaMaxHeight} />
       ) : post.mediaUri ? (
-        <ImageMedia uri={post.mediaUri} />
+        <ImageMedia uri={post.mediaUri} maxHeight={mediaMaxHeight} />
       ) : (
         <View style={styles.textMedia}>
           <Text style={styles.textMediaMark}>N</Text>
@@ -358,21 +427,62 @@ export function PostCard({
         <Text style={styles.authorName}>{post.author.username} </Text>
         {post.caption}
       </Text>
+      {post.emoji ? <Text style={styles.postEmoji}>{post.emoji}</Text> : null}
+      {post.collaborators?.length ? (
+        <Text style={styles.postCollaborators}>
+          Avec {post.collaborators.map((username) => `@${username}`).join(", ")}
+        </Text>
+      ) : null}
       {post.hero ? <Text style={styles.postTags}>#{post.role.replace(" ", "")} #teamplay</Text> : null}
       <CommentsSheet
         visible={commentsVisible}
         comments={comments}
+        allowComments={post.commentsEnabled !== false}
         onClose={() => setCommentsVisible(false)}
         onSubmit={onComment}
       />
+      {Platform.OS !== "web" ? (
+        <Modal
+          transparent
+          animationType="fade"
+          visible={deleteVisible}
+          onRequestClose={() => setDeleteVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Supprimer cette publication ?</Text>
+              <Text style={styles.modalDescription}>Cette action est définitive.</Text>
+              <View style={styles.deleteActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setDeleteVisible(false)}
+                  style={styles.cancelDelete}
+                >
+                  <Text style={styles.cancelDeleteText}>Annuler</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setDeleteVisible(false);
+                    onDelete();
+                  }}
+                  style={styles.confirmDelete}
+                >
+                  <Text style={styles.confirmDeleteText}>Supprimer</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </View>
   );
 }
 
-function MenuItem({ label, onPress }: { label: string; onPress: () => void }) {
+function MenuItem({ label, onPress, danger = false }: { label: string; onPress: () => void; danger?: boolean }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.menuItem}>
-      <Text style={styles.menuItemText}>{label}</Text>
+      <Text style={[styles.menuItemText, danger && styles.dangerText]}>{label}</Text>
     </Pressable>
   );
 }
@@ -401,11 +511,13 @@ function SocialAction({
 function CommentsSheet({
   visible,
   comments,
+  allowComments,
   onClose,
   onSubmit,
 }: {
   visible: boolean;
   comments: PostComment[];
+  allowComments: boolean;
   onClose: () => void;
   onSubmit: (text: string) => void;
 }) {
@@ -436,21 +548,27 @@ function CommentsSheet({
               </View>
             )) : <Text style={styles.modalDescription}>Aucun commentaire pour le moment.</Text>}
           </ScrollView>
-          <View style={styles.commentComposer}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Écrire un commentaire..."
-              placeholderTextColor={theme.muted}
-              style={styles.commentInput}
-              maxLength={500}
-              onSubmitEditing={submit}
-              returnKeyType="send"
-            />
-            <Pressable accessibilityRole="button" onPress={submit} style={styles.commentSend}>
-              <Text style={styles.commentSendText}>Envoyer</Text>
-            </Pressable>
-          </View>
+          {allowComments ? (
+            <View style={styles.commentComposer}>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                placeholder="Écrire un commentaire..."
+                placeholderTextColor={theme.muted}
+                style={styles.commentInput}
+                maxLength={500}
+                onSubmitEditing={submit}
+                returnKeyType="send"
+              />
+              <Pressable accessibilityRole="button" onPress={submit} style={styles.commentSend}>
+                <Text style={styles.commentSendText}>Envoyer</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={styles.commentsDisabled}>
+              Les commentaires sont fermés pour cette publication.
+            </Text>
+          )}
         </View>
       </View>
     </Modal>
@@ -675,6 +793,8 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, color: theme.text, fontSize: 12 },
   postCard: { overflow: "hidden", borderWidth: 1, borderColor: theme.border, borderRadius: 11, backgroundColor: theme.background, marginBottom: 20 },
   postHeader: { position: "relative", zIndex: 5, elevation: 5, minHeight: 61, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
+  postLocation: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 13 },
+  postLocationText: { color: theme.muted, fontSize: 9 },
   postAuthor: { flex: 1, gap: 4 },
   postIdentity: { flexDirection: "row", alignItems: "center", gap: 5 },
   nexusMark: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderRadius: 4, backgroundColor: "#9b7aff" },
@@ -692,6 +812,12 @@ const styles = StyleSheet.create({
   postMenu: { position: "absolute", top: 36, right: 0, zIndex: 10, width: 230, borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: "#171c1f", paddingVertical: 4, shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 12, elevation: 8 },
   menuItem: { minHeight: 35, justifyContent: "center", paddingHorizontal: 12 },
   menuItemText: { color: theme.text, fontSize: 9, fontWeight: "500" },
+  dangerText: { color: "#ff808b" },
+  deleteActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 },
+  cancelDelete: { minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: theme.border, borderRadius: 7, paddingHorizontal: 12 },
+  cancelDeleteText: { color: theme.text, fontSize: 10, fontWeight: "600" },
+  confirmDelete: { minHeight: 36, justifyContent: "center", borderRadius: 7, backgroundColor: "#bf3e4c", paddingHorizontal: 12 },
+  confirmDeleteText: { color: "#fff", fontSize: 10, fontWeight: "700" },
   postMedia: { width: "100%", aspectRatio: 1, backgroundColor: theme.surfaceRaised },
   textMedia: { minHeight: 180, alignItems: "center", justifyContent: "center", backgroundColor: theme.surfaceRaised },
   textMediaMark: { color: theme.text, fontSize: 70, fontWeight: "800", letterSpacing: -8 },
@@ -712,6 +838,8 @@ const styles = StyleSheet.create({
   actionLabel: { color: "#c5c7c7", fontSize: 10, fontWeight: "600" },
   postKind: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1 },
   caption: { color: "#d7d9d9", fontSize: 11, lineHeight: 17, paddingHorizontal: 13, paddingBottom: 7 },
+  postEmoji: { color: theme.text, fontSize: 16, paddingHorizontal: 13 },
+  postCollaborators: { color: theme.muted, fontSize: 9, paddingHorizontal: 13, paddingBottom: 8 },
   postTags: { color: theme.muted, fontSize: 9, paddingHorizontal: 13, paddingBottom: 14 },
   playerRow: { minHeight: 67, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: theme.border, paddingVertical: 10 },
   playerInfo: { flex: 1, minWidth: 0, gap: 4 },
@@ -733,6 +861,7 @@ const styles = StyleSheet.create({
   commentAuthor: { color: theme.text, fontSize: 10, fontWeight: "700" },
   commentText: { color: "#d7d9d9", fontSize: 10, lineHeight: 15 },
   commentComposer: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 },
+  commentsDisabled: { borderTopWidth: 1, borderTopColor: theme.border, color: theme.muted, fontSize: 10, paddingTop: 12 },
   commentInput: { flex: 1, minHeight: 40, borderWidth: 1, borderColor: theme.border, borderRadius: 7, color: theme.text, paddingHorizontal: 10, fontSize: 10 },
   commentSend: { minHeight: 38, justifyContent: "center", paddingHorizontal: 10 },
   commentSendText: { color: theme.text, fontSize: 10, fontWeight: "700" },

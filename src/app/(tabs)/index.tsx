@@ -39,6 +39,8 @@ export default function HomeScreen() {
     toggleRepost,
     toggleFollow,
     addComment,
+    deletePost,
+    archivePost,
     addStory,
     markStoryViewed,
     blockPlayer,
@@ -110,6 +112,24 @@ export default function HomeScreen() {
       setNotice("Lien de la publication copié.");
     } catch (error) {
       setNotice(error instanceof Error ? `Impossible de copier le lien : ${error.message}` : "Impossible de copier le lien.");
+    }
+  }
+
+  async function removePost(postId: string) {
+    try {
+      await deletePost(postId);
+      setNotice("Publication supprimée.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Impossible de supprimer la publication.");
+    }
+  }
+
+  async function archivePublication(postId: string) {
+    try {
+      await archivePost(postId);
+      setNotice("Publication archivée.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Impossible d’archiver cette publication.");
     }
   }
 
@@ -203,12 +223,18 @@ export default function HomeScreen() {
                 onComment={(text) => addComment(post.repostOfPostId ?? post.id, text)}
                 onRepost={() => toggleRepost(post.repostOfPostId ?? post.id)}
                 onShare={() => sharePost(post)}
-                onSave={() => toggleSave(post.id)}
+                onSave={() => toggleSave(post.repostOfPostId ?? post.id)}
                 onReport={() => setModerationTarget(post.author.id)}
                 onAboutAccount={() => setNotice(`Compte @${post.author.username} · ${post.rank} · ${post.role} · ${post.author.winRate}% de victoires.`)}
                 onAboutPost={() => setNotice(`${post.kind} publiée ${post.createdAt} · ${post.likes} j’aime · ${post.reposts} republications.`)}
                 onOpen={() => router.push({ pathname: "/post/[id]", params: { id: post.repostOfPostId ?? post.id } })}
+                onOpenProfile={account ? () => router.push({
+                  pathname: "/[username]",
+                  params: { username: post.author.username },
+                }) : undefined}
                 onCopyLink={() => copyPostLink(post)}
+                onDelete={() => removePost(post.id)}
+                onArchive={() => archivePublication(post.id)}
               />
             ))
           ) : (

@@ -1,0 +1,20 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "NEXUS — lancer l’application Web",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"run",
+				"web",
+				"--",
+				"--port",
+				"8081"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}
