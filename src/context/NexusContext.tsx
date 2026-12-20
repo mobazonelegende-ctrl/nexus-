@@ -21,6 +21,102 @@ export type Rank = (typeof RANKS)[number];
 export type Role = (typeof ROLES)[number];
 export type PostKind = "Moment" | "Vidéo" | "Build";
 export type MediaKind = "image" | "video";
+export type NotificationType = "follow" | "team_invite" | "like" | "repost" | "comment" | "message";
+
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  actorId: string;
+  actorHandle: string;
+  targetId?: string;
+  message: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export type DirectMessage = {
+  id: string;
+  clientMessageId: string;
+  actorId: string;
+  actorHandle: string;
+  text: string;
+  createdAt: string;
+  outgoing: boolean;
+  status: "pending" | "sent" | "failed";
+  readAt?: string;
+};
+
+export type DirectConversation = {
+  id: string;
+  participantId: string;
+  participantHandle: string;
+  participantAvatar?: string;
+  participantStatus?: string;
+  participantOnline?: boolean;
+  lastMessage?: string;
+  lastSenderId?: string;
+  lastMessageAt?: string;
+  unreadCount?: number;
+  messages: DirectMessage[];
+};
+
+type RemoteMessageRow = {
+  id: string;
+  client_message_id: string;
+  sender_id: string;
+  sender_handle: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
+};
+
+type RemoteConversationRow = {
+  id: string;
+  participant_id: string;
+  participant_handle: string;
+  participant_avatar: string | null;
+  participant_status: string;
+  participant_online: boolean;
+  last_message_id: string | null;
+  last_sender_id: string | null;
+  last_message: string | null;
+  last_message_at: string;
+  unread_count: number;
+};
+
+type RemoteNotificationRow = {
+  id: string;
+  type: NotificationType;
+  actor_id: string;
+  actor_handle: string;
+  target_id: string | null;
+  message: string;
+  read: boolean;
+  created_at: string;
+};
+
+function mapRemoteMessage(row: RemoteMessageRow, currentUserId: string): DirectMessage {
+  return {
+    id: row.id,
+    clientMessageId: row.client_message_id,
+    actorId: row.sender_id,
+    actorHandle: row.sender_handle,
+    text: row.body,
+    createdAt: row.created_at,
+    outgoing: row.sender_id === currentUserId,
+    status: "sent",
+    readAt: row.read_at ?? undefined,
+  };
+}
+
+function mergeRemoteMessages(remote: DirectMessage[], local: DirectMessage[]) {
+  const remoteClientIds = new Set(remote.map((message) => message.clientMessageId));
+  return [
+    ...remote,
+    ...local.filter((message) =>
+      message.status !== "sent" && !remoteClientIds.has(message.clientMessageId)),
+  ];
+}
 
 export type Player = {
   id: string;
@@ -50,6 +146,7 @@ export type Post = {
   reposts: number;
   mediaUri?: string;
   mediaKind?: MediaKind;
+  mediaUnavailable?: boolean;
   hero?: string;
   buildItems?: string;
   createdAt: string;
@@ -244,6 +341,9 @@ type PersistedState = {
   viewedStoryIds: string[];
   commentsByPost: Record<string, PostComment[]>;
   reports: { playerId: string; reason: string; createdAt: number }[];
+  notifications: AppNotification[];
+  sentTeamInviteIds: string[];
+  conversations: DirectConversation[];
 };
 
 type NexusContextValue = {
@@ -259,13 +359,25 @@ type NexusContextValue = {
   stories: Story[];
   viewedStories: Set<string>;
   commentsByPost: Record<string, PostComment[]>;
+  notifications: AppNotification[];
+  unreadCount: number;
+  sentTeamInviteIds: Set<string>;
+  conversations: DirectConversation[];
+  conversationsLoading: boolean;
+  openConversation: (conversationId: string | null) => void;
+  openConversationFor: (participantId: string) => Promise<string>;
+  sendMessage: (conversationId: string, text: string) => Promise<void>;
+  retryMessage: (conversationId: string, clientMessageId: string) => Promise<void>;
   reportCount: number;
   storageError: string | null;
   apiConfigured: boolean;
   sessionToken: string | null;
   account: ApiAccount | null;
-  login: (username: string, password: string) => Promise<void>;
-  register: (username: string, password: string, rank: Rank, role: Role) => Promise<void>;
+  login: (identifier: string, password: string) => Promise<void>;
+  register: (email: string, username: string, password: string, rank: Rank, role: Role) => Promise<void>;
+  loginWithGoogleCode: (code: string, verifier: string) => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<string>;
+  resetPassword: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   addPost: (post: CreatePost) => Promise<void>;
   createCompetition: (competition: CreateCompetition) => Promise<void>;
@@ -278,6 +390,10 @@ type NexusContextValue = {
   toggleSave: (postId: string) => void;
   toggleRepost: (postId: string) => void;
   addComment: (postId: string, text: string) => void;
+  pushNotification: (notification: Omit<AppNotification, "id" | "read" | "createdAt">) => void;
+  markAsRead: (id: string) => void;
+  markAllAsRead: () => void;
+  sendTeamInvite: (playerId: string) => Promise<void>;
   toggleFollow: (playerId: string) => void;
   removeFollower: (playerId: string) => Promise<void>;
   unfollowPlayer: (playerId: string) => Promise<void>;
@@ -313,6 +429,9 @@ function createInitialState(): PersistedState {
     viewedStoryIds: [],
     commentsByPost: {},
     reports: [],
+    notifications: [],
+    sentTeamInviteIds: [],
+    conversations: [],
   };
 }
 
@@ -325,6 +444,10 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [account, setAccount] = useState<ApiAccount | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [remoteConversations, setRemoteConversations] = useState<DirectConversation[]>([]);
+  const [remoteNotifications, setRemoteNotifications] = useState<AppNotification[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
   const [remotePosts, setRemotePosts] = useState<Post[]>([]);
   const [remoteCompetitions, setRemoteCompetitions] = useState<Competition[]>([]);
   const [remotePlayers, setRemotePlayers] = useState<Player[]>([]);
@@ -351,6 +474,29 @@ export function NexusProvider({ children }: { children: ReactNode }) {
           const persisted = parsed as PersistedState;
           setState({
             ...persisted,
+            posts: persisted.posts.map((post) =>
+              post.kind === "Vidéo"
+              && typeof post.mediaUri === "string"
+              && !post.mediaUri.startsWith("https://")
+                ? { ...post, mediaUri: undefined, mediaUnavailable: true }
+                : post,
+            ),
+            notifications: Array.isArray(persisted.notifications) ? persisted.notifications : [],
+            sentTeamInviteIds: Array.isArray(persisted.sentTeamInviteIds)
+              ? [...new Set(persisted.sentTeamInviteIds.filter((id): id is string => typeof id === "string"))]
+              : [],
+            conversations: Array.isArray(persisted.conversations)
+              ? persisted.conversations.map((conversation) => ({
+                ...conversation,
+                messages: Array.isArray(conversation.messages)
+                  ? conversation.messages.map((message) => ({
+                    ...message,
+                    clientMessageId: message.clientMessageId ?? message.id,
+                    status: message.status ?? "sent",
+                  }))
+                  : [],
+              }))
+              : [],
             archivedPostIds: Array.isArray(persisted.archivedPostIds)
               ? [...new Set(persisted.archivedPostIds.filter((id): id is string => typeof id === "string"))]
               : [],
@@ -553,6 +699,130 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   }, [sessionToken]);
 
   useEffect(() => {
+    if (!sessionToken) {
+      setRemoteConversations([]);
+      setConversationsLoading(false);
+      return;
+    }
+
+    let active = true;
+    setConversationsLoading(true);
+    const refresh = () => {
+      apiRequest<{ conversations: RemoteConversationRow[] }>("/api/conversations", sessionToken)
+        .then(({ conversations }) => {
+          if (!active) return;
+          setRemoteConversations((current) => conversations.map((row) => {
+            const existing = current.find((item) => item.id === row.id);
+            return {
+              id: row.id,
+              participantId: row.participant_id,
+              participantHandle: row.participant_handle,
+              participantAvatar: row.participant_avatar ?? undefined,
+              participantStatus: row.participant_status,
+              participantOnline: row.participant_online,
+              lastMessage: row.last_message ?? undefined,
+              lastSenderId: row.last_sender_id ?? undefined,
+              lastMessageAt: row.last_message_at,
+              unreadCount: row.unread_count,
+              messages: existing?.messages ?? [],
+            };
+          }));
+          setStorageError(null);
+        })
+        .catch((error: unknown) => {
+          if (active) setStorageError(error instanceof Error ? error.message : "Impossible de synchroniser les conversations.");
+        })
+        .finally(() => {
+          if (active) setConversationsLoading(false);
+        });
+    };
+
+    refresh();
+    const interval = setInterval(refresh, 10_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [sessionToken]);
+
+  useEffect(() => {
+    if (!sessionToken) {
+      setRemoteNotifications([]);
+      return;
+    }
+
+    let active = true;
+    const refresh = () => {
+      apiRequest<{ notifications: RemoteNotificationRow[] }>("/api/notifications", sessionToken)
+        .then(({ notifications }) => {
+          if (!active) return;
+          setRemoteNotifications(notifications.map((row) => ({
+            id: row.id,
+            type: row.type,
+            actorId: row.actor_id,
+            actorHandle: row.actor_handle,
+            targetId: row.target_id ?? undefined,
+            message: row.message,
+            read: row.read,
+            createdAt: row.created_at,
+          })));
+        })
+        .catch((error: unknown) => {
+          if (active) setStorageError(error instanceof Error ? error.message : "Impossible de charger les notifications.");
+        });
+    };
+
+    refresh();
+    const interval = setInterval(refresh, 5_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [sessionToken]);
+
+  useEffect(() => {
+    if (!sessionToken || !activeConversationId || !account) return;
+
+    let active = true;
+    const refresh = () => {
+      apiRequest<{ messages: RemoteMessageRow[] }>(
+        `/api/conversations/${encodeURIComponent(activeConversationId)}/messages`,
+        sessionToken,
+      )
+        .then(({ messages }) => {
+          if (!active) return;
+          const mapped = messages.map((message) => mapRemoteMessage(message, account.id));
+          setRemoteConversations((current) => current.map((conversation) =>
+            conversation.id === activeConversationId
+              ? {
+                ...conversation,
+                messages: mergeRemoteMessages(mapped, conversation.messages),
+                lastMessage: mapped[mapped.length - 1]?.text ?? conversation.lastMessage,
+                lastMessageAt: mapped[mapped.length - 1]?.createdAt ?? conversation.lastMessageAt,
+                unreadCount: 0,
+              }
+              : conversation,
+          ));
+          setRemoteNotifications((current) => current.map((notification) =>
+            notification.type === "message" && notification.targetId === activeConversationId
+              ? { ...notification, read: true }
+              : notification,
+          ));
+        })
+        .catch((error: unknown) => {
+          if (active) setStorageError(error instanceof Error ? error.message : "Impossible de charger les messages.");
+        });
+    };
+
+    refresh();
+    const interval = setInterval(refresh, 3_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [sessionToken, activeConversationId, account]);
+
+  useEffect(() => {
     if (!sessionToken) return;
     const timer = setInterval(() => {
       apiRequest("/api/me/ping", sessionToken, { method: "POST" })
@@ -561,24 +831,56 @@ export function NexusProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [sessionToken]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const result = await apiRequest<{ token: string; user: ApiAccount }>("/api/auth/login", null, {
-      method: "POST",
-      body: JSON.stringify({ username, password }),
-    });
+  const saveAuthenticatedSession = useCallback(async (result: { token: string; user: ApiAccount }) => {
     await setSession(SESSION_KEY, JSON.stringify(result));
     setAccount(result.user);
     setSessionToken(result.token);
+    setStorageError(null);
   }, []);
 
-  const register = useCallback(async (username: string, password: string, rank: Rank, role: Role) => {
+  const login = useCallback(async (identifier: string, password: string) => {
+    const result = await apiRequest<{ token: string; user: ApiAccount }>("/api/auth/login", null, {
+      method: "POST",
+      body: JSON.stringify({ identifier, password }),
+    });
+    await saveAuthenticatedSession(result);
+  }, [saveAuthenticatedSession]);
+
+  const register = useCallback(async (
+    email: string,
+    username: string,
+    password: string,
+    rank: Rank,
+    role: Role,
+  ) => {
     const result = await apiRequest<{ token: string; user: ApiAccount }>("/api/auth/register", null, {
       method: "POST",
-      body: JSON.stringify({ username, password, rank, role }),
+      body: JSON.stringify({ email, username, password, rank, role }),
     });
-    await setSession(SESSION_KEY, JSON.stringify(result));
-    setAccount(result.user);
-    setSessionToken(result.token);
+    await saveAuthenticatedSession(result);
+  }, [saveAuthenticatedSession]);
+
+  const loginWithGoogleCode = useCallback(async (code: string, verifier: string) => {
+    const result = await apiRequest<{ token: string; user: ApiAccount }>("/api/auth/google/exchange", null, {
+      method: "POST",
+      body: JSON.stringify({ code, verifier }),
+    });
+    await saveAuthenticatedSession(result);
+  }, [saveAuthenticatedSession]);
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    const result = await apiRequest<{ message: string }>("/api/auth/forgot-password", null, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+    return result.message;
+  }, []);
+
+  const resetPassword = useCallback(async (token: string, password: string) => {
+    await apiRequest("/api/auth/reset-password", null, {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    });
   }, []);
 
   const logout = useCallback(async () => {
@@ -611,8 +913,20 @@ export function NexusProvider({ children }: { children: ReactNode }) {
   const savedPosts = useMemo(() => new Set(state.savedPostIds), [state.savedPostIds]);
   const repostedPosts = useMemo(() => new Set(state.repostedPostIds), [state.repostedPostIds]);
   const blockedPlayers = useMemo(() => new Set(state.blockedPlayerIds), [state.blockedPlayerIds]);
+  const sentTeamInviteIds = useMemo(() => new Set(state.sentTeamInviteIds), [state.sentTeamInviteIds]);
+  const notifications = useMemo(
+    () => [...new Map([...state.notifications, ...remoteNotifications]
+      .map((notification) => [notification.id, notification])).values()]
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
+    [state.notifications, remoteNotifications],
+  );
+  const unreadCount = useMemo(
+    () => notifications.reduce((count, notification) => count + (notification.read ? 0 : 1), 0),
+    [notifications],
+  );
   const viewedStories = useMemo(() => new Set(state.viewedStoryIds), [state.viewedStoryIds]);
   const players = sessionToken ? remotePlayers : PLAYERS;
+  const conversations = sessionToken ? remoteConversations : state.conversations;
   const visiblePosts = sessionToken
     ? remotePosts
     : state.posts.filter((post) => !state.archivedPostIds.includes(post.id)
@@ -631,6 +945,9 @@ export function NexusProvider({ children }: { children: ReactNode }) {
 
   const addPost = useCallback(async (post: CreatePost) => {
     const { localAuthor, ...postData } = post;
+    if (postData.mediaKind === "video" && !sessionToken) {
+      throw new Error("Connectez-vous pour héberger durablement une vidéo avant de la publier.");
+    }
     if (sessionToken) {
       const mediaUrl = postData.mediaUri && postData.mediaKind
         ? await uploadMedia(postData.mediaUri, postData.mediaKind, sessionToken)
@@ -655,6 +972,7 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       if (!account) throw new Error("Profil de compte indisponible.");
       const remotePost: Post = {
         ...postData,
+        mediaUri: mediaUrl,
         id: result.post.id,
         author: {
           ...PLAYERS[0],
@@ -811,6 +1129,18 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       : { ...current, viewedStoryIds: [...current.viewedStoryIds, storyId] });
   }, []);
 
+  const pushNotification = useCallback((notification: Omit<AppNotification, "id" | "read" | "createdAt">) => {
+    const entry: AppNotification = {
+      ...notification,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+    setState((current) => current.notifications.some((item) => item.id === entry.id)
+      ? current
+      : { ...current, notifications: [entry, ...current.notifications] });
+  }, []);
+
   const toggleRecommendation = useCallback((postId: string) => {
     setState((current) => {
       const add = !current.recommendedPostIds.includes(postId);
@@ -828,6 +1158,16 @@ export function NexusProvider({ children }: { children: ReactNode }) {
 
   const toggleLike = useCallback((postId: string) => {
     const shouldLike = !state.likedPostIds.includes(postId);
+    const likedPost = visiblePosts.find((post) => post.id === postId);
+    if (!sessionToken && shouldLike && likedPost) {
+      pushNotification({
+        type: "like",
+        actorId: account?.id ?? "alex.morgan",
+        actorHandle: account?.username ?? "alex.morgan",
+        targetId: postId,
+        message: `Vous aimez la publication de @${likedPost.author.username}.`,
+      });
+    }
     const isRemotePost = Boolean(sessionToken && remotePosts.some((post) => post.id === postId));
     setState((current) => {
       return {
@@ -861,7 +1201,7 @@ export function NexusProvider({ children }: { children: ReactNode }) {
         })
         .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible d’enregistrer le j’aime."));
     }
-  }, [sessionToken, remotePosts, state.likedPostIds]);
+  }, [sessionToken, remotePosts, visiblePosts, state.likedPostIds, pushNotification, account]);
 
   const toggleSave = useCallback((postId: string) => {
     const originalPostId = remotePosts.find((post) => post.id === postId)?.repostOfPostId ?? postId;
@@ -893,8 +1233,18 @@ export function NexusProvider({ children }: { children: ReactNode }) {
 
   const toggleRepost = useCallback((postId: string) => {
     const originalPostId = remotePosts.find((post) => post.id === postId)?.repostOfPostId ?? postId;
+    const shouldRepost = !state.repostedPostIds.includes(originalPostId);
+    const repostedPost = visiblePosts.find((post) => post.id === originalPostId);
+    if (!sessionToken && shouldRepost && repostedPost) {
+      pushNotification({
+        type: "repost",
+        actorId: account?.id ?? "alex.morgan",
+        actorHandle: account?.username ?? "alex.morgan",
+        targetId: originalPostId,
+        message: `Vous avez republié le contenu de @${repostedPost.author.username}.`,
+      });
+    }
     if (sessionToken && remotePosts.some((post) => post.id === originalPostId)) {
-      const shouldRepost = !state.repostedPostIds.includes(originalPostId);
       setState((current) => ({
         ...current,
         repostedPostIds: shouldRepost
@@ -995,12 +1345,22 @@ export function NexusProvider({ children }: { children: ReactNode }) {
         ],
       };
     });
-  }, [sessionToken, remotePosts, account, state.repostedPostIds]);
+  }, [sessionToken, remotePosts, visiblePosts, account, state.repostedPostIds, pushNotification]);
 
   const addComment = useCallback((postId: string, text: string) => {
     const cleanText = text.trim();
     if (!cleanText) return;
     if (visiblePosts.find((post) => post.id === postId)?.commentsEnabled === false) return;
+    const targetPost = visiblePosts.find((post) => post.id === postId);
+    if (!sessionToken) {
+      pushNotification({
+        type: "comment",
+        actorId: account?.id ?? "alex.morgan",
+        actorHandle: account?.username ?? "alex.morgan",
+        targetId: postId,
+        message: `Vous avez commenté la publication de @${targetPost?.author.username ?? "ce joueur"}.`,
+      });
+    }
     setState((current) => ({
       ...current,
       commentsByPost: {
@@ -1022,14 +1382,267 @@ export function NexusProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ text: cleanText }),
       }).catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible d’envoyer le commentaire."));
     }
-  }, [sessionToken, visiblePosts, remotePosts]);
+  }, [sessionToken, visiblePosts, remotePosts, account, pushNotification]);
 
-  const toggleFollow = useCallback((playerId: string) => {
+  const markAsRead = useCallback((id: string) => {
     setState((current) => ({
       ...current,
-      followedPlayerIds: current.followedPlayerIds.includes(playerId)
-        ? current.followedPlayerIds.filter((id) => id !== playerId)
-        : [...current.followedPlayerIds, playerId],
+      notifications: current.notifications.map((item) => item.id === id ? { ...item, read: true } : item),
+    }));
+    if (sessionToken && remoteNotifications.some((item) => item.id === id)) {
+      setRemoteNotifications((current) => current.map((item) => item.id === id ? { ...item, read: true } : item));
+      apiRequest(`/api/notifications/${encodeURIComponent(id)}/read`, sessionToken, { method: "POST" })
+        .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible de marquer la notification comme lue."));
+    }
+  }, [sessionToken, remoteNotifications]);
+
+  const markAllAsRead = useCallback(() => {
+    setState((current) => ({
+      ...current,
+      notifications: current.notifications.map((item) => item.read ? item : { ...item, read: true }),
+    }));
+    setRemoteNotifications((current) => current.map((item) => item.read ? item : { ...item, read: true }));
+    if (sessionToken) {
+      apiRequest("/api/notifications/read-all", sessionToken, { method: "POST" })
+        .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible de marquer toutes les notifications comme lues."));
+    }
+  }, [sessionToken]);
+
+  const sendTeamInvite = useCallback(async (playerId: string) => {
+    const player = players.find((item) => item.id === playerId);
+    if (!player || playerId === account?.id || state.sentTeamInviteIds.includes(playerId)) return;
+    if (sessionToken) {
+      await apiRequest(`/api/team-invitations/${encodeURIComponent(playerId)}`, sessionToken, { method: "POST" });
+    }
+    setState((current) => current.sentTeamInviteIds.includes(playerId)
+      ? current
+      : { ...current, sentTeamInviteIds: [...current.sentTeamInviteIds, playerId] });
+    if (!sessionToken) {
+      pushNotification({
+        type: "team_invite",
+        actorId: account?.id ?? "alex.morgan",
+        actorHandle: account?.username ?? "alex.morgan",
+        targetId: playerId,
+        message: `Invitation envoyée à @${player.username}.`,
+      });
+    }
+  }, [players, account, sessionToken, state.sentTeamInviteIds, pushNotification]);
+
+  const openConversation = useCallback((conversationId: string | null) => {
+    setActiveConversationId(conversationId);
+    if (conversationId) {
+      setState((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) =>
+          item.type === "message" && item.targetId === conversationId
+            ? { ...item, read: true }
+            : item,
+        ),
+      }));
+      setRemoteConversations((current) => current.map((conversation) =>
+        conversation.id === conversationId ? { ...conversation, unreadCount: 0 } : conversation,
+      ));
+    }
+  }, []);
+
+  const openConversationFor = useCallback(async (participantId: string) => {
+    const player = players.find((item) => item.id === participantId);
+    if (!player) throw new Error("Ce joueur n’est plus disponible.");
+    if (!sessionToken) {
+      setState((current) => current.conversations.some((item) => item.id === participantId)
+        ? current
+        : {
+          ...current,
+          conversations: [{
+            id: participantId,
+            participantId,
+            participantHandle: player.username,
+            participantAvatar: player.avatar,
+            participantOnline: player.online,
+            participantStatus: player.status,
+            messages: [],
+          }, ...current.conversations],
+        });
+      return participantId;
+    }
+
+    const existing = remoteConversations.find((item) => item.participantId === participantId);
+    if (existing) return existing.id;
+    const result = await apiRequest<{ conversation: { id: string } }>("/api/conversations", sessionToken, {
+      method: "POST",
+      body: JSON.stringify({ participantId }),
+    });
+    const conversation: DirectConversation = {
+      id: result.conversation.id,
+      participantId,
+      participantHandle: player.username,
+      participantAvatar: player.avatar,
+      participantOnline: player.online,
+      participantStatus: player.status,
+      unreadCount: 0,
+      messages: [],
+    };
+    setRemoteConversations((current) => current.some((item) => item.id === conversation.id)
+      ? current
+      : [conversation, ...current]);
+    return conversation.id;
+  }, [players, sessionToken, remoteConversations]);
+
+  const sendMessage = useCallback(async (conversationId: string, text: string) => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const message: DirectMessage = {
+      id: `pending-${clientMessageId}`,
+      clientMessageId,
+      actorId: account?.id ?? "alex.morgan",
+      actorHandle: account?.username ?? "alex.morgan",
+      text: cleanText,
+      createdAt: new Date().toISOString(),
+      outgoing: true,
+      status: "pending",
+    };
+
+    if (sessionToken) {
+      if (!remoteConversations.some((item) => item.id === conversationId)) {
+        throw new Error("Cette conversation n’est pas disponible.");
+      }
+      setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+        ? {
+          ...conversation,
+          lastMessage: cleanText,
+          lastSenderId: account?.id,
+          lastMessageAt: message.createdAt,
+          messages: [...conversation.messages, message],
+        }
+        : conversation));
+      try {
+        const result = await apiRequest<{ message: RemoteMessageRow }>(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+          sessionToken,
+          {
+            method: "POST",
+            body: JSON.stringify({ clientMessageId, body: cleanText }),
+          },
+        );
+        const saved = mapRemoteMessage(result.message, account?.id ?? "");
+        setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+          ? {
+            ...conversation,
+            lastMessage: saved.text,
+            lastSenderId: saved.actorId,
+            lastMessageAt: saved.createdAt,
+            messages: conversation.messages.map((item) =>
+              item.clientMessageId === clientMessageId ? saved : item),
+          }
+          : conversation));
+      } catch (error) {
+        setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+          ? {
+            ...conversation,
+            messages: conversation.messages.map((item) =>
+              item.clientMessageId === clientMessageId ? { ...item, status: "failed" } : item),
+          }
+          : conversation));
+        throw error;
+      }
+      return;
+    }
+
+    const player = players.find((item) => item.id === conversationId);
+    if (!player) throw new Error("Ce joueur n’est plus disponible.");
+    setState((current) => {
+      const conversation = current.conversations.find((item) => item.id === conversationId);
+      const sentMessage = { ...message, status: "sent" as const };
+      const updated: DirectConversation = conversation
+        ? {
+          ...conversation,
+          lastMessage: cleanText,
+          lastSenderId: message.actorId,
+          lastMessageAt: message.createdAt,
+          messages: [...conversation.messages, sentMessage],
+        }
+        : {
+          id: conversationId,
+          participantId: player.id,
+          participantHandle: player.username,
+          participantAvatar: player.avatar,
+          participantOnline: player.online,
+          participantStatus: player.status,
+          lastMessage: cleanText,
+          lastSenderId: message.actorId,
+          lastMessageAt: message.createdAt,
+          messages: [sentMessage],
+        };
+      return {
+        ...current,
+        conversations: [
+          updated,
+          ...current.conversations.filter((item) => item.id !== conversationId),
+        ],
+      };
+    });
+  }, [players, account, sessionToken, remoteConversations]);
+
+  const retryMessage = useCallback(async (conversationId: string, clientMessageId: string) => {
+    if (!sessionToken) throw new Error("Reconnectez-vous pour réessayer l’envoi.");
+    const message = remoteConversations
+      .find((conversation) => conversation.id === conversationId)
+      ?.messages.find((item) => item.clientMessageId === clientMessageId);
+    if (!message || message.status !== "failed") return;
+    setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? {
+        ...conversation,
+        messages: conversation.messages.map((item) =>
+          item.clientMessageId === clientMessageId ? { ...item, status: "pending" } : item),
+      }
+      : conversation));
+    try {
+      const result = await apiRequest<{ message: RemoteMessageRow }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+        sessionToken,
+        {
+          method: "POST",
+          body: JSON.stringify({ clientMessageId, body: message.text }),
+        },
+      );
+      const saved = mapRemoteMessage(result.message, account?.id ?? "");
+      setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+        ? {
+          ...conversation,
+          messages: conversation.messages.map((item) =>
+            item.clientMessageId === clientMessageId ? saved : item),
+        }
+        : conversation));
+    } catch (error) {
+      setRemoteConversations((current) => current.map((conversation) => conversation.id === conversationId
+        ? {
+          ...conversation,
+          messages: conversation.messages.map((item) =>
+            item.clientMessageId === clientMessageId ? { ...item, status: "failed" } : item),
+        }
+        : conversation));
+      throw error;
+    }
+  }, [sessionToken, remoteConversations, account]);
+
+  const toggleFollow = useCallback((playerId: string) => {
+    const shouldFollow = !followedPlayers.has(playerId);
+    const player = players.find((item) => item.id === playerId);
+    if (!sessionToken && shouldFollow && player) {
+      pushNotification({
+        type: "follow",
+        actorId: account?.id ?? "alex.morgan",
+        actorHandle: account?.username ?? "alex.morgan",
+        targetId: playerId,
+        message: `Vous suivez @${player.username}.`,
+      });
+    }
+    setState((current) => ({
+      ...current,
+      followedPlayerIds: shouldFollow
+        ? [...new Set([...current.followedPlayerIds, playerId])]
+        : current.followedPlayerIds.filter((id) => id !== playerId),
     }));
     if (
       sessionToken
@@ -1047,7 +1660,7 @@ export function NexusProvider({ children }: { children: ReactNode }) {
         })
         .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : "Impossible de modifier l’abonnement."));
     }
-  }, [sessionToken, remotePlayers, remotePosts, account]);
+  }, [sessionToken, remotePlayers, remotePosts, account, followedPlayers, players, pushNotification]);
 
   const removeFollower = useCallback(async (playerId: string) => {
     if (!sessionToken) throw new Error("Connectez-vous pour gérer vos abonnés.");
@@ -1115,6 +1728,15 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       stories: visibleStories,
       viewedStories,
       commentsByPost: state.commentsByPost,
+      notifications,
+      unreadCount,
+      sentTeamInviteIds,
+      conversations,
+      conversationsLoading,
+      openConversation,
+      openConversationFor,
+      sendMessage,
+      retryMessage,
       reportCount: state.reports.length,
       storageError,
       apiConfigured: isApiConfigured,
@@ -1122,6 +1744,9 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       account,
       login,
       register,
+      loginWithGoogleCode,
+      requestPasswordReset,
+      resetPassword,
       logout,
       addPost,
       createCompetition,
@@ -1134,6 +1759,10 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       toggleSave,
       toggleRepost,
       addComment,
+      pushNotification,
+      markAsRead,
+      markAllAsRead,
+      sendTeamInvite,
       toggleFollow,
       removeFollower,
       unfollowPlayer,
@@ -1154,6 +1783,15 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       repostedPosts,
       blockedPlayers,
       viewedStories,
+      notifications,
+      unreadCount,
+      sentTeamInviteIds,
+      conversations,
+      conversationsLoading,
+      openConversation,
+      openConversationFor,
+      sendMessage,
+      retryMessage,
       storageError,
       sessionToken,
       remoteFollowedIds,
@@ -1169,6 +1807,10 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       toggleSave,
       toggleRepost,
       addComment,
+      pushNotification,
+      markAsRead,
+      markAllAsRead,
+      sendTeamInvite,
       toggleFollow,
       removeFollower,
       unfollowPlayer,
@@ -1177,6 +1819,9 @@ export function NexusProvider({ children }: { children: ReactNode }) {
       reportPlayer,
       login,
       register,
+      loginWithGoogleCode,
+      requestPasswordReset,
+      resetPassword,
       logout,
     ],
   );

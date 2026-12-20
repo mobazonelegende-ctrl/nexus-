@@ -65,7 +65,7 @@ export default function PublishScreen() {
 
       const asset = result.assets[0];
       if (asset.fileSize && asset.fileSize > 50 * 1024 * 1024) {
-        setNotice("Le fichier doit faire moins de 50 Mo pour être publié.");
+        setNotice("Le fichier ne peut pas dépasser 50 Mo.");
         return;
       }
       setMedia({
@@ -86,6 +86,10 @@ export default function PublishScreen() {
     }
     if ((kind === "Moment" && media?.kind !== "image") || (kind === "Vidéo" && media?.kind !== "video")) {
       setNotice(kind === "Vidéo" ? "Choisissez une vidéo pour ce format." : "Choisissez une image pour ce moment.");
+      return;
+    }
+    if (media?.kind === "video" && !account) {
+      setNotice("Connectez-vous pour héberger durablement une vidéo avant de la publier.");
       return;
     }
     if (kind === "Build" && (!hero.trim() || !buildItems.trim())) {

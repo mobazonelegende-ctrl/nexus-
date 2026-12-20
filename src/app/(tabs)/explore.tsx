@@ -1,146 +1,258 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
-  ActionButton,
-  FilterChips,
-  ModerationSheet,
-  Page,
-  PageHeading,
-  PlayerRow,
-  SearchInput,
-  SectionHeading,
-} from "../../components/NexusUI";
-import { RANKS, ROLES, useNexus } from "../../context/NexusContext";
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { VideoView, useVideoPlayer } from "expo-video";
+import type { LayoutChangeEvent } from "react-native";
+import { useNexus, type Post } from "../../context/NexusContext";
 import { theme } from "../../constants/theme";
 
-const HERO_TRENDS = [
-  { name: "Kagura", role: "Mid Lane", signal: "+18 %", note: "Contrôle · rotations" },
-  { name: "Fredrinn", role: "Jungle", signal: "+12 %", note: "Objectifs · frontline" },
-  { name: "Tigreal", role: "Roam", signal: "+9 %", note: "Vision · engagement" },
-];
+const GRID_GAP = 4;
+const GRID_PADDING = 16;
+type PersistentMediaPost = Post & { mediaUri: string; mediaKind: "image" | "video" };
 
 function normalize(value: string) {
   return value.toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-export default function ExploreScreen() {
-  const router = useRouter();
-  const { players, followedPlayers, blockedPlayers, toggleFollow, blockPlayer, reportPlayer } = useNexus();
-  const [query, setQuery] = useState("");
-  const [rank, setRank] = useState("Tous");
-  const [role, setRole] = useState("Tous");
-  const [moderationTarget, setModerationTarget] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
-
-  const matches = useMemo(
-    () => players.filter((player) => {
-      if (blockedPlayers.has(player.id)) return false;
-      const textMatches = !query || normalize(
-        `${player.username} ${player.rank} ${player.role} ${player.status}`,
-      ).includes(normalize(query));
-      return textMatches && (rank === "Tous" || player.rank === rank) && (role === "Tous" || player.role === role);
-    }),
-    [players, blockedPlayers, query, rank, role],
+function hasPersistentMedia(post: Post): post is PersistentMediaPost {
+  return Boolean(
+    !post.mediaUnavailable
+    && post.mediaKind
+    && post.mediaUri?.startsWith("https://"),
   );
+}
+
+function MediaPreview({ post }: { post: PersistentMediaPost }) {
+  if (post.mediaKind === "video") return <VideoPreview uri={post.mediaUri} />;
+
+  return <ImagePreview post={post} />;
+}
+
+function ImagePreview({ post }: { post: PersistentMediaPost }) {
+  const [failed, setFailed] = useState(false);
+  if (post.mediaKind !== "image") return null;
+
+  if (failed) {
+    return (
+      <View style={[styles.mediaFallback, styles.media]}>
+        <Text numberOfLines={1} style={styles.fallbackAuthor}>@{post.author.username}</Text>
+        <Text numberOfLines={3} style={styles.fallbackCaption}>{post.caption}</Text>
+      </View>
+    );
+  }
 
   return (
-    <>
-      <Page>
-        <PageHeading
-          eyebrow="DÉCOUVRIR LA COMMUNAUTÉ"
-          title="Explorer."
-          subtitle="Joueurs, héros, stratégies et tendances pour préparer votre prochaine partie."
-        />
-        <SearchInput value={query} onChangeText={setQuery} placeholder="Chercher joueur, rang ou rôle..." />
-        <View style={styles.section}>
-          <SectionHeading eyebrow="TROUVEZ VOTRE DUO" title={`${matches.length} joueurs à découvrir`} />
-          <Text style={styles.filterLabel}>Rang</Text>
-          <FilterChips options={["Tous", ...RANKS]} selected={rank} onSelect={setRank} />
-          <Text style={styles.filterLabel}>Rôle</Text>
-          <FilterChips options={["Tous", ...ROLES]} selected={role} onSelect={setRole} />
-          <View style={styles.playerList}>
-            {matches.map((player) => (
-              <PlayerRow
-                key={player.id}
-                player={player}
-                followed={followedPlayers.has(player.id)}
-                onFollow={() => toggleFollow(player.id)}
-                onInvite={() => setNotice(`Invitation envoyée à ${player.username}.`)}
-                onModerate={() => setModerationTarget(player.id)}
-              />
-            ))}
-            {matches.length === 0 ? <Text style={styles.empty}>Aucun joueur avec ces critères.</Text> : null}
-          </View>
-        </View>
+    <Image
+      source={{ uri: post.mediaUri }}
+      style={styles.media}
+      resizeMode="cover"
+      onError={() => setFailed(true)}
+      accessibilityLabel={`${post.author.username} : ${post.caption}`}
+    />
+  );
+}
 
-        <View style={styles.section}>
-          <SectionHeading eyebrow="MÉTA COMMUNAUTAIRE" title="Héros tendance" />
-          {HERO_TRENDS.map((hero) => (
-            <View key={hero.name} style={styles.heroRow}>
-              <View style={styles.heroEmblem}><Text style={styles.heroInitial}>{hero.name[0]}</Text></View>
-              <View style={styles.heroInfo}>
-                <Text style={styles.heroName}>{hero.name}</Text>
-                <Text style={styles.heroMeta}>{hero.role} · {hero.note}</Text>
-              </View>
-              <Text style={styles.trend}>{hero.signal}</Text>
+function VideoPreview({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (videoPlayer) => {
+    videoPlayer.muted = true;
+  });
+
+  return (
+    <VideoView
+      player={player}
+      style={styles.media}
+      contentFit="cover"
+      nativeControls={false}
+      playsInline
+    />
+  );
+}
+
+export default function ExploreScreen() {
+  const router = useRouter();
+  const { posts, blockedPlayers } = useNexus();
+  const [query, setQuery] = useState("");
+  const [gridWidth, setGridWidth] = useState(0);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const normalizedQuery = normalize(query.trim());
+  const tileWidth = Math.max(0, (gridWidth - GRID_PADDING * 2 - GRID_GAP * 2) / 3);
+
+  const mediaPosts = useMemo(
+    () => posts.filter(hasPersistentMedia).filter((post) => !blockedPlayers.has(post.author.id)),
+    [posts, blockedPlayers],
+  );
+  const matches = useMemo(() => mediaPosts.filter((post) => {
+    if (!normalizedQuery) return true;
+
+    const searchableText = normalize([
+      post.caption,
+      post.author.username,
+      post.kind,
+      post.mediaKind,
+      post.role,
+      `#${post.role.replace(/\s+/g, "")}`,
+      `#${post.kind}`,
+      post.rank,
+      post.hero,
+      post.buildItems,
+    ].filter(Boolean).join(" "));
+    return searchableText.includes(normalizedQuery);
+  }), [mediaPosts, normalizedQuery]);
+
+  function measureGrid(event: LayoutChangeEvent) {
+    setGridWidth(event.nativeEvent.layout.width);
+  }
+
+  function openPost(post: Post) {
+    if (post.mediaKind === "video") {
+      router.push({ pathname: "/videos", params: { videoId: post.id } });
+      return;
+    }
+    router.push({ pathname: "/post/[id]", params: { id: post.id } });
+  }
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.searchArea}>
+        <View style={[styles.searchBar, searchFocused && styles.searchBarFocused]}>
+          <Ionicons name="search-outline" size={19} color={theme.muted} />
+          <TextInput
+            accessibilityLabel="Rechercher"
+            value={query}
+            onChangeText={setQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            placeholder="Rechercher"
+            placeholderTextColor={theme.muted}
+            style={styles.searchInput}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+          {query.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Effacer la recherche"
+              onPress={() => setQuery("")}
+              hitSlop={8}
+              style={styles.clearButton}
+            >
+              <Ionicons name="close-circle" size={17} color={theme.muted} />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      <View style={styles.gridContainer} onLayout={measureGrid}>
+        <FlatList
+          data={matches}
+          keyExtractor={(post) => post.id}
+          numColumns={3}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.gridContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.author.username}, ${item.caption}`}
+              onPress={() => openPost(item)}
+              style={[
+                styles.tile,
+                { width: tileWidth, height: tileWidth * 4 / 3 },
+              ]}
+            >
+              <MediaPreview post={item} />
+              {item.mediaKind === "video" ? (
+                <View style={styles.videoBadge}>
+                  <Ionicons name="play" size={9} color={theme.white} />
+                </View>
+              ) : null}
+            </Pressable>
+          )}
+          ListEmptyComponent={(
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyTitle}>
+                {normalizedQuery ? "Aucun résultat" : "Aucun média pour le moment"}
+              </Text>
+              <Text style={styles.emptyText}>
+                {normalizedQuery
+                  ? "Essayez un autre créateur, titre ou tag."
+                  : "Les publications avec photo et vidéo apparaîtront ici."}
+              </Text>
             </View>
-          ))}
-        </View>
-
-        <View style={styles.challengeCard}>
-          <Text style={styles.eyebrow}>DÉFI COMMUNAUTAIRE · CETTE SEMAINE</Text>
-          <Text style={styles.challengeTitle}>Le cinq idéal</Text>
-          <Text style={styles.challengeText}>
-            Réunissez cinq rôles différents, partagez un build et grimpez dans le classement NEXUS.
-          </Text>
-          <ActionButton label="Trouver des coéquipiers" onPress={() => router.push("/community")} />
-        </View>
-        <Text style={styles.disclaimer}>
-          Les noms des héros sont utilisés uniquement pour organiser les discussions des joueurs. NEXUS est indépendant et non officiel.
-        </Text>
-      </Page>
-      <ModerationSheet
-        username={moderationTarget}
-        visible={moderationTarget !== null}
-        onClose={() => setModerationTarget(null)}
-        onBlock={(username) => {
-          blockPlayer(username);
-          setModerationTarget(null);
-          setNotice(`${username} est bloqué dans cette session.`);
-        }}
-        onReport={(username, reason) => {
-          reportPlayer(username, reason);
-          setModerationTarget(null);
-          setNotice(`Signalement de ${username} enregistré pour cette session.`);
-        }}
-      />
-      {notice ? (
-        <Pressable style={styles.toast} onPress={() => setNotice("")}>
-          <Text style={styles.toastText}>{notice}  ×</Text>
-        </Pressable>
-      ) : null}
-    </>
+          )}
+        />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 11 },
-  filterLabel: { color: theme.muted, fontSize: 9, fontWeight: "700" },
-  playerList: { borderTopWidth: 1, borderTopColor: theme.border },
-  empty: { color: theme.muted, fontSize: 10, paddingVertical: 18 },
-  heroRow: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderBottomColor: theme.border },
-  heroEmblem: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#50585a", borderRadius: 10, backgroundColor: theme.surfaceRaised },
-  heroInitial: { color: theme.text, fontSize: 17, fontWeight: "700" },
-  heroInfo: { flex: 1, gap: 5 },
-  heroName: { color: theme.text, fontSize: 11, fontWeight: "700" },
-  heroMeta: { color: theme.muted, fontSize: 9 },
-  trend: { color: "#d8dbd9", fontSize: 10, fontWeight: "700" },
-  challengeCard: { gap: 10, borderWidth: 1, borderColor: "#454c4e", borderRadius: 11, backgroundColor: theme.surface, padding: 16 },
-  eyebrow: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1.4 },
-  challengeTitle: { color: theme.text, fontSize: 15, fontWeight: "700" },
-  challengeText: { color: theme.muted, fontSize: 10, lineHeight: 16 },
-  disclaimer: { color: theme.muted, fontSize: 8, lineHeight: 13 },
-  toast: { position: "absolute", bottom: 15, right: 15, borderWidth: 1, borderColor: theme.border, borderRadius: 8, backgroundColor: theme.surfaceRaised, padding: 12 },
-  toastText: { color: theme.text, fontSize: 10 },
+  screen: { flex: 1, minHeight: 0, backgroundColor: theme.background },
+  searchArea: { width: "100%", alignItems: "center", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 18 },
+  searchBar: {
+    width: "100%",
+    maxWidth: 576,
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 24,
+    backgroundColor: "#252a2e",
+    paddingHorizontal: 15,
+  },
+  searchBarFocused: { borderColor: "#586168", backgroundColor: "#292e32" },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    color: theme.text,
+    fontSize: 13,
+    paddingVertical: 10,
+    outlineWidth: 0,
+  },
+  clearButton: { width: 24, height: 28, alignItems: "center", justifyContent: "center" },
+  gridContainer: { flex: 1, minHeight: 0, width: "100%", maxWidth: 1024, alignSelf: "center" },
+  gridContent: { flexGrow: 1, paddingHorizontal: GRID_PADDING, paddingBottom: 18 },
+  gridRow: { gap: GRID_GAP, marginBottom: GRID_GAP },
+  tile: { position: "relative", overflow: "hidden", borderRadius: 3, backgroundColor: theme.surfaceRaised },
+  media: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: "100%",
+    height: "100%",
+  },
+  mediaFallback: { justifyContent: "flex-end", gap: 5, backgroundColor: "#252a2e", padding: 10 },
+  fallbackAuthor: { color: theme.text, fontSize: 10, fontWeight: "700" },
+  fallbackCaption: { color: "#d1d5d6", fontSize: 9, lineHeight: 13 },
+  videoBadge: {
+    position: "absolute",
+    top: 9,
+    right: 9,
+    width: 24,
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#ffffffcc",
+    borderRadius: 12,
+    backgroundColor: "#00000055",
+  },
+  emptyState: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 28 },
+  emptyTitle: { color: theme.text, fontSize: 14, fontWeight: "700", textAlign: "center" },
+  emptyText: { color: theme.muted, fontSize: 11, lineHeight: 17, textAlign: "center" },
 });

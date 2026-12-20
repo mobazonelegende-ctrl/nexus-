@@ -28,8 +28,10 @@ export default function CommunityScreen() {
     players,
     posts,
     followedPlayers,
+    sentTeamInviteIds,
     blockedPlayers,
     toggleFollow,
+    sendTeamInvite,
     blockPlayer,
     reportPlayer,
     sessionToken,
@@ -95,6 +97,7 @@ export default function CommunityScreen() {
     ),
     [players, blockedPlayers, rank, role],
   );
+  const hasActiveFilters = rank !== "Tous" || role !== "Tous";
   const localLeaderboard = useMemo(() => {
     return getWeeklyLeaderboard(players, posts, blockedPlayers);
   }, [players, posts, blockedPlayers]);
@@ -102,8 +105,8 @@ export default function CommunityScreen() {
 
   async function createTeam() {
     if (!sessionToken) {
-      setNotice("Connectez-vous depuis votre profil pour créer une équipe.");
       setCreateTeamVisible(false);
+      router.push({ pathname: "/login", params: { returnTo: "/community" } });
       return;
     }
     setTeamBusy(true);
@@ -153,21 +156,56 @@ export default function CommunityScreen() {
     }
   }
 
+  async function invitePlayer(player: Player) {
+    try {
+      await sendTeamInvite(player.id);
+      setNotice(`Invitation envoyée à ${player.username}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Impossible d’envoyer l’invitation.");
+    }
+  }
+
   return (
     <>
-      <Page>
+      <Page maxWidth={896}>
         <PageHeading
           eyebrow="ÉQUIPEZ-VOUS POUR LA VICTOIRE"
           title="Communauté."
           subtitle="Trouvez des coéquipiers qui jouent à votre rythme, votre rôle et votre rang."
         />
         <View style={styles.filterPanel}>
-          <Text style={styles.filterTitle}>Filtrer les joueurs</Text>
-          <Text style={styles.filterLabel}>Rang</Text>
-          <FilterChips options={["Tous", ...RANKS]} selected={rank} onSelect={setRank} />
-          <Text style={styles.filterLabel}>Rôle recherché</Text>
-          <FilterChips options={["Tous", ...ROLES]} selected={role} onSelect={setRole} />
-          <Text style={styles.results}>{candidates.length} joueurs disponibles</Text>
+          <View style={styles.filterHeading}>
+            <Text style={styles.filterTitle}>Filtrer les joueurs</Text>
+            <View style={styles.filterHeadingActions}>
+              <View style={styles.resultsBadge}>
+                <Text style={styles.results}>{candidates.length} joueurs disponibles</Text>
+              </View>
+              {hasActiveFilters ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setRank("Tous");
+                    setRole("Tous");
+                  }}
+                  style={styles.resetFilters}
+                >
+                  <Text style={styles.resetFiltersText}>Réinitialiser</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+          <View style={styles.filterRow}>
+            <Text style={styles.filterLabel}>Rang</Text>
+            <View style={styles.filterChoices}>
+              <FilterChips compact options={["Tous", ...RANKS]} selected={rank} onSelect={setRank} />
+            </View>
+          </View>
+          <View style={styles.filterRow}>
+            <Text style={styles.filterLabel}>Rôle recherché</Text>
+            <View style={styles.filterChoices}>
+              <FilterChips compact options={["Tous", ...ROLES]} selected={role} onSelect={setRole} />
+            </View>
+          </View>
         </View>
 
         <View style={styles.section}>
@@ -179,7 +217,8 @@ export default function CommunityScreen() {
                 player={player}
                 followed={followedPlayers.has(player.id)}
                 onFollow={() => toggleFollow(player.id)}
-                onInvite={() => setNotice(`Invitation envoyée à ${player.username}.`)}
+                inviteSent={sentTeamInviteIds.has(player.id)}
+                onInvite={() => void invitePlayer(player)}
                 onModerate={() => setModerationTarget(player.id)}
               />
             ))}
@@ -211,7 +250,16 @@ export default function CommunityScreen() {
           <SectionHeading
             eyebrow="REJOIGNEZ UNE ÉQUIPE"
             title="Équipes"
-            action={<Text style={styles.accountHint}>{account ? `@${account.username}` : "Connexion requise"}</Text>}
+            action={(
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => account
+                  ? router.push("/settings")
+                  : router.push({ pathname: "/login", params: { returnTo: "/community" } })}
+              >
+                <Text style={styles.accountHint}>{account ? `@${account.username}` : "Connexion requise · Se connecter"}</Text>
+              </Pressable>
+            )}
           />
           {teams.map((team) => (
             <View key={team.id} style={styles.teamCard}>
@@ -233,7 +281,12 @@ export default function CommunityScreen() {
             </View>
           ))}
           {sessionToken && teams.length === 0 ? <Text style={styles.empty}>Aucune équipe publiée. Créez la première.</Text> : null}
-          <ActionButton label="Créer une équipe" onPress={() => setCreateTeamVisible(true)} />
+          <ActionButton
+            label={sessionToken ? "Créer une équipe" : "Se connecter pour créer une équipe"}
+            onPress={() => sessionToken
+              ? setCreateTeamVisible(true)
+              : router.push({ pathname: "/login", params: { returnTo: "/community" } })}
+          />
         </View>
 
         <View style={styles.tournamentCard}>
@@ -309,14 +362,21 @@ type TeamSummary = {
 };
 
 const styles = StyleSheet.create({
-  filterPanel: { gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 10, backgroundColor: theme.surface, padding: 13 },
+  filterPanel: { gap: 8, borderWidth: 1, borderColor: theme.border, borderRadius: 14, backgroundColor: "#111619", padding: 14 },
+  filterHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  filterHeadingActions: { flexDirection: "row", alignItems: "center", gap: 9 },
   filterTitle: { color: theme.text, fontSize: 11, fontWeight: "700" },
-  filterLabel: { color: theme.muted, fontSize: 9, fontWeight: "600" },
-  results: { color: "#c5c8c8", fontSize: 9, marginTop: 1 },
+  filterLabel: { width: 82, color: theme.muted, fontSize: 8, fontWeight: "700" },
+  filterRow: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 },
+  filterChoices: { flex: 1, minWidth: 0 },
+  resultsBadge: { borderRadius: 16, backgroundColor: "#ffffff0d", paddingHorizontal: 9, paddingVertical: 5 },
+  results: { color: "#d0d2d2", fontSize: 8, fontWeight: "600" },
+  resetFilters: { minHeight: 26, justifyContent: "center", paddingHorizontal: 3 },
+  resetFiltersText: { color: "#c4a8ff", fontSize: 8, fontWeight: "700" },
   section: { gap: 12 },
-  playerList: { borderTopWidth: 1, borderTopColor: theme.border },
+  playerList: { gap: 8 },
   empty: { color: theme.muted, fontSize: 10, paddingVertical: 18 },
-  leaderboard: { borderTopWidth: 1, borderTopColor: theme.border },
+  leaderboard: { overflow: "hidden", borderWidth: 1, borderColor: theme.border, borderRadius: 12, backgroundColor: theme.surface },
   leaderRow: { minHeight: 55, flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1, borderBottomColor: theme.border },
   leaderRank: { width: 25, color: theme.muted, fontSize: 10, fontWeight: "700" },
   leaderName: { flex: 1, gap: 4 },
@@ -330,7 +390,7 @@ const styles = StyleSheet.create({
   challengeTitle: { color: theme.text, fontSize: 14, fontWeight: "700" },
   challengeBody: { color: theme.muted, fontSize: 10, lineHeight: 15 },
   safety: { color: theme.muted, fontSize: 9, lineHeight: 14 },
-  teamCard: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: theme.surface, padding: 12 },
+  teamCard: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 12, backgroundColor: theme.surface, padding: 12 },
   teamInfo: { flex: 1, gap: 5 },
   teamName: { color: theme.text, fontSize: 11, fontWeight: "700" },
   teamMeta: { color: theme.muted, fontSize: 8 },

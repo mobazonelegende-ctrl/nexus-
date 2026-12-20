@@ -111,14 +111,6 @@ export default function PostScreen() {
             <Text style={styles.topBarKicker}>FIL DE LA COMMUNAUTÉ</Text>
             <Text style={styles.topBarHeading}>Publication</Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Partager la publication"
-            onPress={() => void share()}
-            style={({ pressed }) => [styles.shareButton, pressed && styles.pressed]}
-          >
-            <Ionicons name="paper-plane-outline" size={18} color={theme.text} />
-          </Pressable>
         </View>
         {notice ? <Notice>{notice}</Notice> : null}
         {post ? (
@@ -181,7 +173,6 @@ const styles = StyleSheet.create({
   topBarTitle: { flex: 1, gap: 2 },
   topBarKicker: { color: theme.muted, fontSize: 8, fontWeight: "700", letterSpacing: 1.2 },
   topBarHeading: { color: theme.text, fontSize: 16, fontWeight: "700" },
-  shareButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#2c333f", borderRadius: 10, backgroundColor: "#161a20" },
   pressed: { opacity: 0.72 },
   missing: { borderWidth: 1, borderColor: theme.border, borderRadius: 9, backgroundColor: theme.surface, padding: 18 },
   missingText: { color: theme.muted, fontSize: 11 },

@@ -8,6 +8,8 @@ const migrationFiles = [
   "003_competitions.sql",
   "004_social_profile.sql",
   "005_profile_highlights.sql",
+  "006_direct_messages.sql",
+  "007_account_auth.sql",
 ];
 
 try {

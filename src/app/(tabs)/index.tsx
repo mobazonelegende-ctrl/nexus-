@@ -33,6 +33,7 @@ export default function HomeScreen() {
     stories,
     viewedStories,
     commentsByPost,
+    unreadCount,
     storageError,
     toggleLike,
     toggleSave,
@@ -144,6 +145,29 @@ export default function HomeScreen() {
             accessibilityLabel="Logo NEXUS"
           />
           <Text style={styles.brandName}>NEXUS</Text>
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Messages"
+              onPress={() => router.push("/messages")}
+              style={styles.headerAction}
+            >
+              <Ionicons name="paper-plane-outline" size={20} color={theme.text} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={unreadCount ? `Notifications, ${unreadCount} non lues` : "Notifications"}
+              onPress={() => router.push("/notifications")}
+              style={styles.headerAction}
+            >
+              <Ionicons name="notifications-outline" size={21} color={theme.text} />
+              {unreadCount > 0 ? (
+                <View style={styles.headerBadge}>
+                  <Text style={styles.headerBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          </View>
         </View>
         {storageError ? <Notice>Erreur de synchronisation : {storageError}</Notice> : null}
 
@@ -281,6 +305,10 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   brandHeader: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 2 },
   brandName: { color: theme.text, fontSize: 20, fontWeight: "800", letterSpacing: 2.5 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 7, marginLeft: "auto" },
+  headerAction: { position: "relative", width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 19, backgroundColor: theme.surface },
+  headerBadge: { position: "absolute", top: -3, right: -3, minWidth: 17, height: 17, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.background, borderRadius: 9, backgroundColor: "#e54c63", paddingHorizontal: 4 },
+  headerBadgeText: { color: theme.white, fontSize: 8, fontWeight: "800" },
   section: { gap: 14, marginTop: 4 },
   onlineRow: { alignItems: "flex-start", gap: 15, paddingVertical: 3, paddingRight: 10 },
   onlinePlayer: { width: 70, alignItems: "center", gap: 5 },

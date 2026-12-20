@@ -365,7 +365,12 @@ export function PostCard({
         </View>
       ) : null}
 
-      {post.mediaUri && post.mediaKind === "video" ? (
+      {post.mediaUnavailable ? (
+        <View style={styles.mediaUnavailable} accessibilityRole="alert">
+          <Ionicons name="warning-outline" size={25} color={theme.muted} />
+          <Text style={styles.mediaUnavailableText}>Fichier vidéo local expiré. Re-téléversez la vidéo pour la restaurer.</Text>
+        </View>
+      ) : post.mediaUri && post.mediaKind === "video" ? (
         <VideoMedia uri={post.mediaUri} maxHeight={mediaMaxHeight} />
       ) : post.mediaUri ? (
         <ImageMedia uri={post.mediaUri} maxHeight={mediaMaxHeight} />
@@ -611,45 +616,73 @@ export function StoryViewer({
 export function PlayerRow({
   player,
   followed,
+  inviteSent = false,
   onFollow,
   onInvite,
   onModerate,
 }: {
   player: Player;
   followed: boolean;
+  inviteSent?: boolean;
   onFollow: () => void;
   onInvite?: () => void;
   onModerate?: () => void;
 }) {
   return (
     <View style={styles.playerRow}>
-      <View>
-        <Avatar uri={player.avatar} size={42} />
+      <View style={styles.playerAvatarWrap}>
+        <Avatar uri={player.avatar} size={44} />
         {player.online ? <View style={styles.onlineIndicator} /> : null}
       </View>
       <View style={styles.playerInfo}>
-        <Text style={styles.authorName}>{player.username}</Text>
-        <Text style={styles.mutedSmall}>
-          {player.rank} · {player.role} · {player.winRate}% de victoires
+        <View style={styles.playerTitleRow}>
+          <Text numberOfLines={1} style={styles.playerHandle}>@{player.username}</Text>
+          <View style={styles.playerRankBadge}>
+            <Text style={styles.playerRankText}>{player.rank}</Text>
+          </View>
+        </View>
+        <Text numberOfLines={1} style={styles.playerMeta}>
+          {player.role} · {player.winRate} % V
         </Text>
-        <Text style={styles.playerStatus}>{player.status}</Text>
+        <Text numberOfLines={1} style={[styles.playerStatus, player.online && styles.playerStatusOnline]}>
+          {player.status}
+        </Text>
       </View>
-      {onInvite ? <ActionButton label="Inviter" compact secondary onPress={onInvite} /> : null}
-      <ActionButton
-        label={followed ? "Suivi" : "Suivre"}
-        compact
-        onPress={onFollow}
-      />
-      {onModerate ? (
+      <View style={styles.playerActions}>
+        {onInvite ? inviteSent
+          ? <Text style={styles.invitationSent}>Invitation envoyée</Text>
+          : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Inviter ${player.username}`}
+              onPress={onInvite}
+              style={styles.invitePlayerButton}
+            >
+              <Text style={styles.invitePlayerText}>Inviter</Text>
+            </Pressable>
+          )
+          : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Options de sécurité pour ${player.username}`}
-          onPress={onModerate}
-          hitSlop={8}
+          accessibilityLabel={followed ? `Ne plus suivre ${player.username}` : `Suivre ${player.username}`}
+          accessibilityState={{ selected: followed }}
+          onPress={onFollow}
+          style={[styles.followPlayerButton, followed && styles.followedPlayerButton]}
         >
-          <Text style={styles.moreButton}>···</Text>
+          <Text style={styles.followPlayerText}>{followed ? "Suivi" : "Suivre"}</Text>
         </Pressable>
-      ) : null}
+        {onModerate ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Options de sécurité pour ${player.username}`}
+            onPress={onModerate}
+            hitSlop={8}
+            style={styles.playerOptionsButton}
+          >
+            <Ionicons name="ellipsis-horizontal" size={17} color={theme.muted} />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -658,22 +691,29 @@ export function FilterChips({
   options,
   selected,
   onSelect,
+  compact = false,
 }: {
   options: readonly string[];
   selected: string;
   onSelect: (value: string) => void;
+  compact?: boolean;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+    <ScrollView
+      style={compact && styles.compactChipScroll}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={[styles.chipRow, compact && styles.compactChipRow]}
+    >
       {options.map((option) => (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ selected: selected === option }}
           key={option}
           onPress={() => onSelect(option)}
-          style={[styles.chip, selected === option && styles.selectedChip]}
+          style={[styles.chip, compact && styles.compactChip, selected === option && styles.selectedChip]}
         >
-          <Text style={[styles.chipText, selected === option && styles.selectedChipText]}>
+          <Text style={[styles.chipText, compact && styles.compactChipText, selected === option && styles.selectedChipText]}>
             {option}
           </Text>
         </Pressable>
@@ -802,6 +842,8 @@ const styles = StyleSheet.create({
   confirmDelete: { minHeight: 36, justifyContent: "center", borderRadius: 7, backgroundColor: "#bf3e4c", paddingHorizontal: 12 },
   confirmDeleteText: { color: "#fff", fontSize: 10, fontWeight: "700" },
   postMedia: { width: "100%", aspectRatio: 1, backgroundColor: theme.surfaceRaised },
+  mediaUnavailable: { minHeight: 180, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: theme.surfaceRaised, padding: 20 },
+  mediaUnavailableText: { maxWidth: 280, color: theme.muted, fontSize: 10, lineHeight: 15, textAlign: "center" },
   textMedia: { minHeight: 180, alignItems: "center", justifyContent: "center", backgroundColor: theme.surfaceRaised },
   textMediaMark: { color: theme.text, fontSize: 70, fontWeight: "800", letterSpacing: -8 },
   textMediaLabel: { color: theme.muted, fontSize: 9, fontWeight: "700", letterSpacing: 2 },
@@ -824,12 +866,31 @@ const styles = StyleSheet.create({
   postEmoji: { color: theme.text, fontSize: 16, paddingHorizontal: 13 },
   postCollaborators: { color: theme.muted, fontSize: 9, paddingHorizontal: 13, paddingBottom: 8 },
   postTags: { color: theme.muted, fontSize: 9, paddingHorizontal: 13, paddingBottom: 14 },
-  playerRow: { minHeight: 67, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: theme.border, paddingVertical: 10 },
+  playerRow: { minHeight: 78, flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 12, backgroundColor: theme.surface, paddingHorizontal: 12, paddingVertical: 10 },
+  playerAvatarWrap: { position: "relative", flexShrink: 0 },
   playerInfo: { flex: 1, minWidth: 0, gap: 4 },
-  playerStatus: { color: "#b9bcbc", fontSize: 9 },
-  onlineIndicator: { position: "absolute", right: 0, bottom: 1, width: 10, height: 10, borderWidth: 2, borderColor: theme.background, borderRadius: 5, backgroundColor: "#d9dedb" },
+  playerTitleRow: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 },
+  playerHandle: { flexShrink: 1, color: theme.text, fontSize: 11, fontWeight: "700" },
+  playerRankBadge: { flexShrink: 0, borderRadius: 5, backgroundColor: "#ffffff12", paddingHorizontal: 6, paddingVertical: 3 },
+  playerRankText: { color: "#d1d4d4", fontSize: 8, fontWeight: "600" },
+  playerMeta: { color: theme.muted, fontSize: 9 },
+  playerStatus: { color: "#9da3a5", fontSize: 9 },
+  playerStatusOnline: { color: "#6bd5a0" },
+  playerActions: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6 },
+  invitePlayerButton: { minHeight: 32, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: "#b99aff", paddingHorizontal: 10 },
+  invitePlayerText: { color: "#171221", fontSize: 9, fontWeight: "700" },
+  followPlayerButton: { minHeight: 32, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#ffffff24", borderRadius: 8, backgroundColor: "#ffffff05", paddingHorizontal: 9 },
+  followedPlayerButton: { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+  followPlayerText: { color: theme.text, fontSize: 9, fontWeight: "600" },
+  playerOptionsButton: { width: 26, height: 32, alignItems: "center", justifyContent: "center" },
+  invitationSent: { maxWidth: 72, color: "#c5a8ff", fontSize: 8, fontWeight: "600", textAlign: "center" },
+  onlineIndicator: { position: "absolute", right: 0, bottom: 1, width: 11, height: 11, borderWidth: 2, borderColor: theme.surface, borderRadius: 6, backgroundColor: "#34d399" },
   chipRow: { flexDirection: "row", gap: 7, paddingVertical: 2 },
+  compactChipScroll: { flex: 1, minWidth: 0 },
+  compactChipRow: { gap: 5 },
   chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 20, backgroundColor: theme.surface, paddingHorizontal: 11, paddingVertical: 8 },
+  compactChip: { paddingHorizontal: 9, paddingVertical: 5 },
+  compactChipText: { fontSize: 8 },
   selectedChip: { borderColor: "#c7caca", backgroundColor: "#252b2d" },
   chipText: { color: "#aeb2b3", fontSize: 9, fontWeight: "600" },
   selectedChipText: { color: theme.text },

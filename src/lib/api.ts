@@ -4,6 +4,7 @@ export const isApiConfigured = Boolean(apiBaseUrl);
 
 export type ApiAccount = {
   id: string;
+  email?: string | null;
   username: string;
   rank: string;
   role: string;
@@ -12,15 +13,19 @@ export type ApiAccount = {
   createdAt: string;
 };
 
+export function getApiUrl(path: string) {
+  if (!apiBaseUrl) {
+    throw new Error("L’API Neon n’est pas encore configurée (EXPO_PUBLIC_API_URL).");
+  }
+  return new URL(path, `${apiBaseUrl}/`).toString();
+}
+
 export async function apiRequest<T>(
   path: string,
   token?: string | null,
   options: RequestInit = {},
 ): Promise<T> {
-  if (!apiBaseUrl) {
-    throw new Error("L’API Neon n’est pas encore configurée (EXPO_PUBLIC_API_URL).");
-  }
-  const response = await fetch(`${apiBaseUrl}${path}`, {
+  const response = await fetch(getApiUrl(path), {
     ...options,
     headers: {
       "Content-Type": "application/json",

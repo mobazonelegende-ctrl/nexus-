@@ -8,6 +8,8 @@ type UploadSignature = {
   contentType: string;
 };
 
+const MAX_MEDIA_SIZE_BYTES = 50 * 1024 * 1024;
+
 export async function uploadMedia(uri: string, kind: "image" | "video", token: string): Promise<string> {
   if (uri.startsWith("https://")) return uri;
 
@@ -17,8 +19,8 @@ export async function uploadMedia(uri: string, kind: "image" | "video", token: s
       return response.blob();
     })
     : new File(uri);
-  if (file.size > 50 * 1024 * 1024) {
-    throw new Error("Le fichier doit faire moins de 50 Mo pour être téléversé.");
+  if (file.size <= 0 || file.size > MAX_MEDIA_SIZE_BYTES) {
+    throw new Error("Le fichier doit faire entre 1 octet et 50 Mo pour être téléversé.");
   }
   const fileName = uri.split(/[/?#]/).filter(Boolean).pop() || "nexus-upload";
   const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
@@ -40,7 +42,7 @@ export async function uploadMedia(uri: string, kind: "image" | "video", token: s
   }
   const signed = await apiRequest<UploadSignature>("/api/media/sign", token, {
     method: "POST",
-    body: JSON.stringify({ kind, contentType }),
+    body: JSON.stringify({ kind, contentType, size: file.size }),
   });
   const response = await fetch(signed.uploadUrl, {
     method: "PUT",
