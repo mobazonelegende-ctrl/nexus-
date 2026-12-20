@@ -12,13 +12,20 @@ const migrationFiles = [
   "007_account_auth.sql",
 ];
 
-try {
-  for (const file of migrationFiles) {
-    const migrationUrl = new URL(`../neon/migrations/${file}`, import.meta.url);
-    const migration = await readFile(fileURLToPath(migrationUrl), "utf8");
-    await pool.query(migration);
-    console.log(`Applied ${file}.`);
+async function applyMigrations() {
+  try {
+    for (const file of migrationFiles) {
+      const migrationUrl = new URL(`../neon/migrations/${file}`, import.meta.url);
+      const migration = await readFile(fileURLToPath(migrationUrl), "utf8");
+      await pool.query(migration);
+      console.log(`Applied ${file}.`);
+    }
+  } finally {
+    await pool.end();
   }
-} finally {
-  await pool.end();
 }
+
+applyMigrations().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});
